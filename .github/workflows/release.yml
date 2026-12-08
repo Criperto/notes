@@ -106,3 +106,89 @@ jobs:
           draft: false
           prerelease: false
           make_latest: "true"
+
+      - name: Upload Arch package artifact for pacman repo
+        uses: actions/upload-artifact@v4
+        with:
+          name: arch-pkg
+          path: |
+            dist/*.pkg.tar.zst
+            dist/*.pkg.tar.zst.sha256
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-pacman-repo:
+    name: Publish Arch Pacman Repo (GitHub Releases)
+    needs: build-release
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Prepare pacman repo directory
+        run: mkdir -p repo
+
+      - name: Download existing non-criperto-notes assets from repo tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view repo >/dev/null 2>&1; then
+            gh release download repo --dir repo --clobber || true
+            rm -f repo/criperto-notes-*.pkg.tar.zst repo/criperto-notes-*.pkg.tar.zst.sha256 \
+                  repo/criperto.db* repo/criperto.files*
+          fi
+
+      - name: Download newly built Arch package
+        uses: actions/download-artifact@v4
+        with:
+          name: arch-pkg
+          path: repo
+
+      - name: Generate pacman repository database via Arch container
+        run: |
+          docker run --rm -v "${{ github.workspace }}/repo:/repo" archlinux:latest \
+            bash -euo pipefail -c '
+              shopt -s nullglob
+              pkgs=(/repo/*.pkg.tar.zst)
+              if [ ${#pkgs[@]} -eq 0 ]; then
+                echo "No .pkg.tar.zst packages found in /repo" >&2
+                exit 1
+              fi
+              repo-add /repo/criperto.db.tar.zst "${pkgs[@]}"
+              rm -f /repo/criperto.db /repo/criperto.files
+              cp -f /repo/criperto.db.tar.zst /repo/criperto.db
+              cp -f /repo/criperto.files.tar.zst /repo/criperto.files
+            '
+
+      - name: Prune obsolete criperto-notes assets on repo release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view repo >/dev/null 2>&1; then
+            for asset in $(gh release view repo --json assets -q '.assets[].name' | grep '^criperto-notes-'); do
+              gh release delete-asset repo "$asset" --yes || true
+            done
+          fi
+
+      - name: Publish pacman repository assets to rolling tag repo
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: repo
+          name: Criperto Arch Linux Repository
+          body: |
+            Native Arch Linux `pacman` repository automatically updated from release workflows.
+
+            Add to `/etc/pacman.conf`:
+            ```ini
+            [criperto]
+            SigLevel = Optional TrustAll
+            Server = https://github.com/Criperto/notes/releases/download/repo
+            ```
+          files: |
+            repo/*.pkg.tar.zst
+            repo/*.pkg.tar.zst.sha256
+            repo/criperto.db
+            repo/criperto.db.tar.zst
+            repo/criperto.files
+            repo/criperto.files.tar.zst
+          draft: false
+          prerelease: false
+          make_latest: "false"
