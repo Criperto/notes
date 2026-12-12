@@ -47,6 +47,10 @@ Window {
         }
     }
     function _performPaste() {
+        if (_useBlockEditor && typeof editor.clipboardPaste === "function") {
+            editor.clipboardPaste(target);
+            return;
+        }
         if (_useBlockEditor && _hasMultiSelection()) {
             var clipTxt = (typeof Quickshell !== "undefined" && typeof Quickshell.clipboardText === "string") ? Quickshell.clipboardText : "";
             if (typeof editor.replaceSelectedRange === "function") {
@@ -81,14 +85,19 @@ Window {
 
     function _performCopy() {
         if (_hasMultiSelection()) {
-            var txt = (typeof editor.getSelectedText === "function") ? editor.getSelectedText() : "";
-            if (txt !== "") {
-                if (typeof editor.copyText === "function") {
-                    editor.copyText(txt);
-                } else if (typeof Quickshell.clipboardText !== "undefined") {
-                    Quickshell.clipboardText = txt;
+            if (typeof editor.clipboardCopy === "function") {
+                var c = editor.clipboardCopy(target);
+                if (c !== "") return;
+            } else {
+                var txt = (typeof editor.getSelectedText === "function") ? editor.getSelectedText() : "";
+                if (txt !== "") {
+                    if (typeof editor.copyText === "function") {
+                        editor.copyText(txt);
+                    } else if (typeof Quickshell.clipboardText !== "undefined") {
+                        Quickshell.clipboardText = txt;
+                    }
+                    return;
                 }
-                return;
             }
         }
         if (target && typeof target.copy === "function") {
@@ -98,6 +107,10 @@ Window {
 
     function _performCut() {
         if (_hasMultiSelection()) {
+            if (typeof editor.clipboardCut === "function") {
+                editor.clipboardCut(target);
+                return;
+            }
             var txt = (typeof editor.getSelectedText === "function") ? editor.getSelectedText() : "";
             if (txt !== "") {
                 if (typeof editor.copyText === "function") {
@@ -121,6 +134,10 @@ Window {
 
     function _performDelete() {
         if (_hasMultiSelection()) {
+            if (typeof editor.deleteSelection === "function") {
+                editor.deleteSelection("", target);
+                return;
+            }
             if (typeof editor.replaceSelectedRange === "function") {
                 editor.replaceSelectedRange("");
                 return;

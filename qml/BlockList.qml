@@ -772,6 +772,23 @@ Item {
                 var pickedDel = itemsRepeater.itemAt(targetIdx);
                 resolvedPos = { x: cursorPos.x, y: Math.max(0, cursorPos.y - (pickedDel ? pickedDel.y : 0)) };
             }
+        } else if (typeof cursorPos === "number" && cursorPos >= 0) {
+            var rem = cursorPos;
+            var cnt = root._itemsRawArray ? root._itemsRawArray.length : itemsRepeater.count;
+            targetIdx = Math.max(0, cnt - 1);
+            resolvedPos = 0;
+            for (var k = 0; k < cnt; k++) {
+                var itTxt = (root._itemsRawArray && root._itemsRawArray[k]) ? (root._itemsRawArray[k].text || "") : "";
+                var delK = itemsRepeater.itemAt(k);
+                var lenK = itTxt.length;
+                if (rem <= lenK || k === cnt - 1) {
+                    targetIdx = k;
+                    var pLenK = (delK && typeof delK.rawPrefixLen === "function") ? delK.rawPrefixLen() : LH.prefixLenOf(itTxt);
+                    resolvedPos = Math.max(0, Math.min(Math.max(0, lenK - pLenK), rem - pLenK));
+                    break;
+                }
+                rem -= (lenK + 1);
+            }
         } else if (root.activeItemIndex >= 0 && (itemsRepeater.count === 0 || root.activeItemIndex < itemsRepeater.count)) {
             targetIdx = root.activeItemIndex;
         }
@@ -801,10 +818,49 @@ Item {
         _focusItem(itemIndex, dispPos);
     }
 
+    property int _selFromItem: -1
+    property int _selToItem: -1
+    property int _selDispStart: -1
+    property int _selDispEnd: -1
+
+    function itemHeadingPrefixLen(itemIdx) {
+        var del = (itemIdx >= 0 && itemIdx < itemsRepeater.count) ? itemsRepeater.itemAt(itemIdx) : null;
+        if (del && typeof del.rawPrefixLen === "function") return del.rawPrefixLen();
+        var rawTxt = (root._itemsRawArray && itemIdx >= 0 && itemIdx < root._itemsRawArray.length) ? (root._itemsRawArray[itemIdx].text || "") : "";
+        return LH.prefixLenOf(rawTxt);
+    }
+
+    function getSelectionDisplayBounds() {
+        if (_selDispStart >= 0 && _selDispEnd >= _selDispStart) {
+            return { start: _selDispStart, end: _selDispEnd };
+        }
+        var rg = selectedItemRange();
+        if (rg.from === -1 || rg.to < rg.from) return null;
+        var fDel = itemsRepeater.itemAt(rg.from);
+        var tDel = itemsRepeater.itemAt(rg.to);
+        var fTe = (fDel && typeof fDel.getTextEdit === "function") ? fDel.getTextEdit() : null;
+        var tTe = (tDel && typeof tDel.getTextEdit === "function") ? tDel.getTextEdit() : null;
+        var fOff = getItemStartOffset(rg.from);
+        var tOff = getItemStartOffset(rg.to);
+        var fLen = (fDel && typeof fDel.getTextLength === "function") ? fDel.getTextLength() : 0;
+        var tLen = (tDel && typeof tDel.getTextLength === "function") ? tDel.getTextLength() : 0;
+        var sPos = fOff + ((fTe && fTe.selectionStart !== fTe.selectionEnd) ? (itemHeadingPrefixLen(rg.from) + Math.min(fTe.selectionStart, fTe.selectionEnd)) : 0);
+        var ePos = tOff + ((tTe && tTe.selectionStart !== tTe.selectionEnd) ? (itemHeadingPrefixLen(rg.to) + Math.max(tTe.selectionStart, tTe.selectionEnd)) : tLen);
+        if (rg.from === rg.to && sPos === ePos) sPos = fOff;
+        if (rg.from < rg.to && ePos < fOff + fLen && tLen > 0 && tTe && tTe.selectionStart === tTe.selectionEnd) ePos = tOff + tLen;
+        return { start: Math.min(sPos, ePos), end: Math.max(sPos, ePos) };
+    }
+
     function selectRange(start, end) {
         var s = Math.min(start, end);
         var e = Math.max(start, end);
         var isForward = (start <= end);
+        if (s === e) {
+            clearTextSelection();
+            return;
+        }
+        var lo = -1;
+        var hi = -1;
         var offset = 0;
         for (var i = 0; i < itemsRepeater.count; i++) {
             var del = itemsRepeater.itemAt(i);
@@ -814,11 +870,16 @@ Item {
             var itemEnd = offset + len;
             offset += len + 1;
 
-            if (e <= itemStart || s >= itemEnd) {
+            var hitsEmptyBoundary = (len === 0 && s <= itemStart && e >= itemStart && (s < e));
+            if ((e <= itemStart || s >= itemEnd) && !hitsEmptyBoundary) {
                 if (typeof del.clearTextSelection === "function") del.clearTextSelection();
             } else if (s <= itemStart && e >= itemEnd) {
+                if (lo === -1) lo = i;
+                hi = i;
                 if (typeof del.selectAllText === "function") del.selectAllText();
             } else {
+                if (lo === -1) lo = i;
+                hi = i;
                 var localS = Math.max(0, s - itemStart);
                 var localE = Math.min(len, e - itemStart);
                 if (typeof del.selectRange === "function") {
@@ -830,16 +891,25 @@ Item {
                 }
             }
         }
+        _selFromItem = lo;
+        _selToItem = hi;
+        _selDispStart = s;
+        _selDispEnd = e;
         updateMultiItemSelectionState();
     }
 
     function selectAllText() {
-        for (var i = 0; i < itemsRepeater.count; i++) {
+        var n = itemsRepeater.count;
+        for (var i = 0; i < n; i++) {
             var del = itemsRepeater.itemAt(i);
             if (del && typeof del.selectAllText === "function") {
                 del.selectAllText();
             }
         }
+        _selFromItem = n > 0 ? 0 : -1;
+        _selToItem = n - 1;
+        _selDispStart = 0;
+        _selDispEnd = getTextLength();
         updateMultiItemSelectionState();
     }
 
@@ -851,6 +921,10 @@ Item {
                 del.clearTextSelection();
             }
         }
+        _selFromItem = -1;
+        _selToItem = -1;
+        _selDispStart = -1;
+        _selDispEnd = -1;
         updateMultiItemSelectionState();
     }
 
@@ -862,6 +936,7 @@ Item {
     property bool hasMultiItemSelection: false
 
     function hasMultipleItemsSelected() {
+        if (_selFromItem !== -1 && _selToItem > _selFromItem) return true;
         var count = 0;
         for (var i = 0; i < itemsRepeater.count; i++) {
             var del = itemsRepeater.itemAt(i);
@@ -899,9 +974,14 @@ Item {
     }
 
     function deleteMultiItemSelection(replacementText) {
+        if (root.editor && root.blockData && typeof root.editor.deleteSelection === "function") {
+            root.editor.deleteSelection(typeof replacementText === "string" ? replacementText : "");
+            return;
+        }
         var rg = selectedItemRange();
         if (rg.from === -1 || rg.to === -1) return;
-        var hasNewlineRep = (typeof replacementText === "string" && replacementText.indexOf("\n") !== -1);
+        var insertedRaw = (typeof replacementText === "string") ? replacementText : "";
+        var hasNewlineRep = (insertedRaw.indexOf("\n") !== -1);
         if (rg.from === rg.to && !hasNewlineRep) {
             var sDel = itemsRepeater.itemAt(rg.from);
             if (sDel) {
@@ -910,8 +990,9 @@ Item {
                     var sS = sTe.selectionStart;
                     var sE = sTe.selectionEnd;
                     if (sS !== sE) sTe.remove(sS, sE);
-                    if (replacementText) {
-                        sTe.insert(sTe.cursorPosition, replacementText);
+                    if (insertedRaw) {
+                        var singleClean = insertedRaw.replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/, "");
+                        sTe.insert(sTe.cursorPosition, singleClean);
                     }
                 }
             }
@@ -924,11 +1005,12 @@ Item {
         var lastTe = lastDel.getTextEdit();
         if (!firstTe || !lastTe) return;
 
-        var prefixTxt = firstTe.getText(0, firstTe.selectionStart);
-        var suffixTxt = lastTe.getText(lastTe.selectionEnd, lastTe.length);
-        var inserted = (typeof replacementText === "string") ? replacementText : "";
+        var prefixTxt = firstTe.getText(0, Math.min(firstTe.selectionStart, firstTe.selectionEnd));
+        var suffixTxt = lastTe.getText(Math.max(lastTe.selectionStart, lastTe.selectionEnd), lastTe.length);
         if (hasNewlineRep) {
-            var splitLines = inserted.replace(/\r\n?/g, "\n").split("\n");
+            var splitLines = insertedRaw.replace(/\r\n?/g, "\n").split("\n").map(function(pl) {
+                return pl.replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/, "");
+            });
             var tplItem = root._itemsRawArray[rg.from];
             root._loadingModel = true;
             var removeCountMl = rg.to - rg.from;
@@ -967,7 +1049,8 @@ Item {
             });
             return;
         }
-        var mergedDisp = prefixTxt + inserted + suffixTxt;
+        var cleanSingle = insertedRaw.replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/, "");
+        var mergedDisp = prefixTxt + cleanSingle + suffixTxt;
 
         root._loadingModel = true;
         root._itemsRawArray[rg.from].text = firstDel.displayToRaw(mergedDisp);
@@ -979,7 +1062,7 @@ Item {
         }
         itemsModel.setProperty(rg.from, "text", root._itemsRawArray[rg.from].text);
         if (typeof firstDel.forceSyncText === "function") {
-            firstDel.forceSyncText(prefixTxt.length + inserted.length);
+            firstDel.forceSyncText(prefixTxt.length + cleanSingle.length);
         }
 
         _renumberAllOrdered();
@@ -989,7 +1072,7 @@ Item {
 
         Qt.callLater(() => {
             if (!root || root._isDestroyed) return;
-            root._focusItem(rg.from, prefixTxt.length + inserted.length);
+            root._focusItem(rg.from, prefixTxt.length + cleanSingle.length);
         });
     }
 
@@ -1003,6 +1086,7 @@ Item {
         var nextTe = nextDel.getTextEdit();
         if (!curTe || !nextTe) return;
 
+        if (_selFromItem === -1) _selFromItem = itemIdx;
         if (curTe.selectionStart === 0 && curTe.selectionEnd === curTe.length) {
             nextTe.select(0, Math.min(nextTe.length, 1));
             nextTe.forceActiveFocus();
@@ -1012,6 +1096,11 @@ Item {
             nextTe.select(0, 0);
             nextTe.forceActiveFocus();
         }
+        _selFromItem = Math.min(_selFromItem, itemIdx);
+        _selToItem = Math.max(_selToItem, nextIdx);
+        _selDispStart = -1;
+        _selDispEnd = -1;
+        updateMultiItemSelectionState();
         if (root.editor && typeof root.editor.updateFormatState === "function") root.editor.updateFormatState();
     }
 
@@ -1025,6 +1114,7 @@ Item {
         var prevTe = prevDel.getTextEdit();
         if (!curTe || !prevTe) return;
 
+        if (_selToItem === -1) _selToItem = itemIdx;
         if (curTe.selectionStart === 0 && curTe.selectionEnd === curTe.length) {
             prevTe.select(Math.max(0, prevTe.length - 1), prevTe.length);
             prevTe.forceActiveFocus();
@@ -1034,15 +1124,25 @@ Item {
             prevTe.select(prevTe.length, prevTe.length);
             prevTe.forceActiveFocus();
         }
+        _selFromItem = (_selFromItem === -1) ? prevIdx : Math.min(_selFromItem, prevIdx);
+        _selToItem = Math.max(_selToItem, itemIdx);
+        _selDispStart = -1;
+        _selDispEnd = -1;
+        updateMultiItemSelectionState();
         if (root.editor && typeof root.editor.updateFormatState === "function") root.editor.updateFormatState();
     }
 
     // F22: rango de ítems comprendidos por la selección intra-bloque.
-    // Usa los TextEdit con selección no vacía; si no hay selección, el ítem activo.
-    // Devuelve {from, to} inclusivos, clampados al modelo.
+    // Prioriza límites explícitos (_selFromItem/_selToItem) para incluir ítems límite vacíos.
     function selectedItemRange() {
         var n = itemsRepeater.count;
         if (n === 0) return { from: 0, to: -1 };
+        if (_selFromItem !== -1 && _selToItem >= _selFromItem) {
+            return {
+                from: Math.max(0, Math.min(n - 1, _selFromItem)),
+                to: Math.max(0, Math.min(n - 1, _selToItem))
+            };
+        }
         var lo = -1;
         var hi = -1;
         for (var i = 0; i < n; i++) {
@@ -1055,9 +1155,6 @@ Item {
                     if (lo === -1) lo = i;
                     hi = i;
                 }
-            } else if (del.isSelected) {
-                if (lo === -1) lo = i;
-                hi = i;
             }
         }
         if (lo !== -1) return { from: lo, to: hi };
@@ -2348,7 +2445,7 @@ Item {
                             }
                         }
 
-                        var isMulti = root.hasMultipleItemsSelected() || root.hasMultiItemSelection;
+                        var isMulti = root.hasMultipleItemsSelected() || root.hasMultiItemSelection || (rEditor && rEditor.hasBlockSelection);
                         if (isMulti) {
                             var isCtrlM = !!(event.modifiers & Qt.ControlModifier);
                             var isShiftM = !!(event.modifiers & Qt.ShiftModifier);
@@ -2356,36 +2453,52 @@ Item {
 
                             if ((isCtrlM && !isShiftM && !isAltM && event.key === Qt.Key_C) ||
                                 (isCtrlM && !isShiftM && !isAltM && event.key === Qt.Key_Insert)) {
-                                var fullSelTxtC = root.getSelectedText();
-                                if (rEditor && typeof rEditor.copyText === "function") {
-                                    rEditor.copyText(fullSelTxtC);
-                                } else if (typeof Quickshell.clipboardText !== "undefined") {
-                                    Quickshell.clipboardText = fullSelTxtC;
+                                if (rEditor && typeof rEditor.clipboardCopy === "function") {
+                                    rEditor.clipboardCopy(lineEdit);
+                                } else {
+                                    var fullSelTxtC = root.getSelectedText();
+                                    if (rEditor && typeof rEditor.copyText === "function") {
+                                        rEditor.copyText(fullSelTxtC);
+                                    } else if (typeof Quickshell.clipboardText !== "undefined") {
+                                        Quickshell.clipboardText = fullSelTxtC;
+                                    }
                                 }
                                 event.accepted = true;
                                 return;
                             }
                             if ((isCtrlM && !isShiftM && !isAltM && event.key === Qt.Key_X) ||
                                 (isShiftM && !isCtrlM && !isAltM && event.key === Qt.Key_Delete)) {
-                                var fullSelTxtX = root.getSelectedText();
-                                if (rEditor && typeof rEditor.copyText === "function") {
-                                    rEditor.copyText(fullSelTxtX);
-                                } else if (typeof Quickshell.clipboardText !== "undefined") {
-                                    Quickshell.clipboardText = fullSelTxtX;
+                                if (rEditor && typeof rEditor.clipboardCut === "function") {
+                                    rEditor.clipboardCut(lineEdit);
+                                } else {
+                                    var fullSelTxtX = root.getSelectedText();
+                                    if (rEditor && typeof rEditor.copyText === "function") {
+                                        rEditor.copyText(fullSelTxtX);
+                                    } else if (typeof Quickshell.clipboardText !== "undefined") {
+                                        Quickshell.clipboardText = fullSelTxtX;
+                                    }
+                                    root.deleteMultiItemSelection("");
                                 }
-                                root.deleteMultiItemSelection("");
                                 event.accepted = true;
                                 return;
                             }
                             if ((isCtrlM && !isShiftM && !isAltM && event.key === Qt.Key_V) ||
                                 (isShiftM && !isCtrlM && !isAltM && event.key === Qt.Key_Insert)) {
-                                var pasteTxtM = (typeof Quickshell.clipboardText === "string") ? Quickshell.clipboardText : "";
-                                root.deleteMultiItemSelection(pasteTxtM);
+                                if (rEditor && typeof rEditor.clipboardPaste === "function") {
+                                    rEditor.clipboardPaste(lineEdit);
+                                } else {
+                                    var pasteTxtM = (typeof Quickshell.clipboardText === "string") ? Quickshell.clipboardText : "";
+                                    root.deleteMultiItemSelection(pasteTxtM);
+                                }
                                 event.accepted = true;
                                 return;
                             }
                             if (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) {
-                                root.deleteMultiItemSelection("");
+                                if (rEditor && typeof rEditor.deleteSelection === "function") {
+                                    rEditor.deleteSelection("", lineEdit);
+                                } else {
+                                    root.deleteMultiItemSelection("");
+                                }
                                 event.accepted = true;
                                 return;
                             }
@@ -2396,7 +2509,11 @@ Item {
                                 return;
                             }
                             if (!isCtrlM && !isAltM && event.text && event.text.length > 0 && event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter) {
-                                root.deleteMultiItemSelection(event.text);
+                                if (rEditor && typeof rEditor.deleteSelection === "function") {
+                                    rEditor.deleteSelection(event.text, lineEdit);
+                                } else {
+                                    root.deleteMultiItemSelection(event.text);
+                                }
                                 event.accepted = true;
                                 return;
                             }

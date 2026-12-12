@@ -985,32 +985,25 @@ Item {
 
                 if ((isCtrl && !isShift && !isAlt && event.key === Qt.Key_C) ||
                     (isCtrl && !isShift && !isAlt && event.key === Qt.Key_Insert)) {
-                    root.editor.copySelectedText();
+                    root.editor.clipboardCopy();
                     event.accepted = true;
                     return;
                 }
                 if ((isCtrl && !isShift && !isAlt && event.key === Qt.Key_X) ||
                     (isShift && !isCtrl && !isAlt && event.key === Qt.Key_Delete)) {
-                    root.editor.copySelectedText();
-                    if (!root.editor.readOnly && typeof root.editor.replaceSelectedRange === "function") {
-                        root.editor.replaceSelectedRange("");
-                    }
+                    if (!root.editor.readOnly) root.editor.clipboardCut();
+                    else root.editor.clipboardCopy();
                     event.accepted = true;
                     return;
                 }
                 if ((isCtrl && !isShift && !isAlt && event.key === Qt.Key_V) ||
                     (isShift && !isCtrl && !isAlt && event.key === Qt.Key_Insert)) {
-                    if (!root.editor.readOnly && typeof root.editor.replaceSelectedRange === "function") {
-                        var pasteText = (typeof Quickshell.clipboardText === "string") ? Quickshell.clipboardText : "";
-                        root.editor.replaceSelectedRange(pasteText);
-                    }
+                    if (!root.editor.readOnly) root.editor.clipboardPaste(editInput);
                     event.accepted = true;
                     return;
                 }
                 if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) {
-                    if (!root.editor.readOnly && typeof root.editor.replaceSelectedRange === "function") {
-                        root.editor.replaceSelectedRange("");
-                    }
+                    if (!root.editor.readOnly) root.editor.deleteSelection("");
                     event.accepted = true;
                     return;
                 }
@@ -1020,9 +1013,7 @@ Item {
                     return;
                 }
                 if (!isCtrl && !isAlt && event.text && event.text.length > 0 && event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter) {
-                    if (!root.editor.readOnly && typeof root.editor.replaceSelectedRange === "function") {
-                        root.editor.replaceSelectedRange(event.text);
-                    }
+                    if (!root.editor.readOnly) root.editor.deleteSelection(event.text);
                     event.accepted = true;
                     return;
                 }

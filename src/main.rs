@@ -428,8 +428,11 @@ fn main() {
     if let Some(engine) = engine.as_mut() {
         let manifest_dir = env!("CARGO_MANIFEST_DIR");
         let dev_mode = std::env::var("NOTAS_DEV").unwrap_or_default() == "1";
+        let custom_qml = std::env::var("NOTAS_QML_ENTRY").unwrap_or_default();
 
-        let qml_url = if dev_mode {
+        let qml_url = if !custom_qml.is_empty() {
+            format!("file://{custom_qml}")
+        } else if dev_mode {
             println!("[Notas Dev] Cargando QML en vivo desde disco...");
             format!("file://{manifest_dir}/qml/Main.qml")
         } else {

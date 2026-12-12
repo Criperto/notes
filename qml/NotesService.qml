@@ -28,6 +28,26 @@ Item {
     property int notesRevision: 0
     property bool debug: false
 
+    // Portapapeles interno dual (plain en sistema + Markdown estructurado interno)
+    property string _clipPlain: ""
+    property string _clipMarkdown: ""
+
+    function setInternalClipboard(plain, md) {
+        _clipPlain = (typeof plain === "string") ? plain : "";
+        _clipMarkdown = (typeof md === "string") ? md : _clipPlain;
+    }
+
+    function getInternalClipboardMarkdown(systemClipboardText) {
+        var normSys = (typeof systemClipboardText === "string")
+            ? systemClipboardText.replace(/\r\n?/g, "\n").replace(/[\u2028\u2029]/g, "\n")
+            : "";
+        var normPlain = (_clipPlain || "").replace(/\r\n?/g, "\n").replace(/[\u2028\u2029]/g, "\n");
+        if (_clipMarkdown !== "" && normPlain !== "" && normSys === normPlain) {
+            return _clipMarkdown;
+        }
+        return normSys;
+    }
+
     onIsEditingChanged: {
         if (!isEditing && _rebuildPending) {
             _rebuildPending = false;

@@ -18,6 +18,7 @@ import "TableParser.js" as TP
 import "ImageProbe.js" as ImageProbe
 import "HtmlStyleParser.js" as HtmlStyleParser
 import "HtmlTemplates.js" as HtmlTemplates
+import "RangeOps.js" as RangeOps
 
 Flickable {
     id: root
@@ -93,6 +94,10 @@ Flickable {
         enabled: !root.readOnly && root.activeBlockBid > 0
         onActivated: root.moveBlock(root.activeBlockBid, 1)
     }
+    Component.onCompleted: {
+        RangeOps.setDeps({ BlockModel: BlockModel, ListParser: LP, Selection: Sel });
+    }
+
     Component.onDestruction: {
         _isDestroyed = true;
         debouncedMarkdownTimer.stop();
@@ -1181,6 +1186,264 @@ Flickable {
         Component.onDestruction: { running = false; }
     }
 
+    property string _localClipPlain: ""
+    property string _localClipMarkdown: ""
+
+    function _rawSystemClipboard() {
+        var raw = (typeof Quickshell !== "undefined" && typeof Quickshell.clipboardText === "string")
+            ? Quickshell.clipboardText
+            : "";
+        if (raw === "" && root._localClipPlain !== "" && typeof Quickshell === "undefined") {
+            return root._localClipPlain;
+        }
+        return raw;
+    }
+
+    function _setClipboardData(plain, md) {
+        var p = (typeof plain === "string") ? plain : "";
+        var m = (typeof md === "string" && md !== "") ? md : p;
+        root._localClipPlain = p;
+        root._localClipMarkdown = m;
+        if (typeof NotesService !== "undefined" && typeof NotesService.setInternalClipboard === "function") {
+            NotesService.setInternalClipboard(p, m);
+        }
+        if (p !== "") {
+            copyText(p);
+        }
+    }
+
+    function _normalizeClipNewlines(str) {
+        return (typeof str === "string")
+            ? str.replace(/\r\n?/g, "\n").replace(/[\u2028\u2029]/g, "\n")
+            : "";
+    }
+
+    function _hasInternalClipboardMarkdown(sysClip) {
+        var normSys = _normalizeClipNewlines(sysClip);
+        if (typeof NotesService !== "undefined" && typeof NotesService.getInternalClipboardMarkdown === "function") {
+            var nsPlain = _normalizeClipNewlines(NotesService._clipPlain || "");
+            if ((NotesService._clipMarkdown || "") !== "" && nsPlain !== "" && normSys === nsPlain) {
+                return true;
+            }
+        }
+        var locPlain = _normalizeClipNewlines(root._localClipPlain);
+        return (root._localClipMarkdown !== "" && locPlain !== "" && normSys === locPlain);
+    }
+
+    function _getClipboardMarkdownForPaste(sysClip) {
+        var normSys = _normalizeClipNewlines(sysClip);
+        if (typeof NotesService !== "undefined" && typeof NotesService.getInternalClipboardMarkdown === "function") {
+            var nsMd = NotesService.getInternalClipboardMarkdown(sysClip);
+            var nsPlain = _normalizeClipNewlines(NotesService._clipPlain || "");
+            if ((NotesService._clipMarkdown || "") !== "" && nsPlain !== "" && normSys === nsPlain) {
+                return nsMd;
+            }
+        }
+        var locPlain = _normalizeClipNewlines(root._localClipPlain);
+        if (root._localClipMarkdown !== "" && locPlain !== "" && normSys === locPlain) {
+            return root._localClipMarkdown;
+        }
+        return normSys;
+    }
+
+    function _flushActiveBlockRawToModel() {
+        if (root.readOnly || root.activeBlockBid === -1) return;
+        var idx = _findBlockIndex(root.activeBlockBid);
+        if (idx === -1) return;
+        var item = blocksModel.get(idx);
+        var loader = _getDelegateItemForBid(root.activeBlockBid);
+        if (!loader || !loader.item || !loader.item.blockData) return;
+        if (loader.item.blockData.bid !== root.activeBlockBid || loader.item.blockData.type !== item.type) return;
+        var curRaw = null;
+        if (typeof loader.item.getRaw === "function") {
+            curRaw = loader.item.getRaw();
+        } else {
+            var te = _getTextEditForBid(root.activeBlockBid);
+            if (te) curRaw = Inline.plainText(te);
+        }
+        if (typeof curRaw !== "string") return;
+        curRaw = _stripQtHtml(curRaw);
+        if (curRaw !== (item.raw || "")) {
+            var prevBatch = root._batchEditing;
+            root._batchEditing = true;
+            try {
+                blocksModel.setProperty(idx, "raw", curRaw);
+            } finally {
+                root._batchEditing = prevBatch;
+            }
+        }
+    }
+
+    function _withUndoStep(fn) {
+        if (root.readOnly || typeof fn !== "function") return false;
+        _flushActiveBlockRawToModel();
+        var beforeMd = root.getMarkdown();
+        _saveSnapshot();
+        var res = fn();
+        if (root.getMarkdown() !== beforeMd) {
+            _saveSnapshot();
+            contentModified();
+            debouncedMarkdownTimer.restart();
+        }
+        return res;
+    }
+
+    function _getActiveTextEditForBlock(delItem, preferredEdit) {
+        if (preferredEdit && typeof preferredEdit.cursorPosition === "number") return preferredEdit;
+        if (!delItem) return null;
+        if (typeof delItem.getActiveTextEdit === "function") {
+            var activeTe = delItem.getActiveTextEdit();
+            if (activeTe) return activeTe;
+        }
+        if (typeof delItem.getTextEdit === "function") return delItem.getTextEdit();
+        return null;
+    }
+
+    function _buildSelectionSpec(preferredEdit) {
+        var list = _getBlockListSnapshot();
+        if (list.length === 0) return null;
+
+        if (root.hasBlockSelection) {
+            var sBids = [];
+            for (var k in root.selectedBids) {
+                if (root.selectedBids[k] === true) {
+                    var parsedBid = parseInt(k, 10);
+                    if (!isNaN(parsedBid)) sBids.push(parsedBid);
+                }
+            }
+            if (root.selAnchorBid !== -1 && root.selCurrentBid !== -1) {
+                return {
+                    list: list,
+                    sel: {
+                        startBid: root.selAnchorBid,
+                        startPos: Math.max(0, root.selAnchorPos),
+                        endBid: root.selCurrentBid,
+                        endPos: Math.max(0, root.selCurrentPos),
+                        selectedBids: sBids,
+                        wholeBlocks: false
+                    }
+                };
+            }
+            if (sBids.length > 0) {
+                return {
+                    list: list,
+                    sel: {
+                        startBid: -1,
+                        startPos: 0,
+                        endBid: -1,
+                        endPos: 0,
+                        selectedBids: sBids,
+                        wholeBlocks: true
+                    }
+                };
+            }
+        }
+
+        var targetBid = root.activeBlockBid !== -1 ? root.activeBlockBid : root.focusedSelectionBid;
+        if (targetBid === -1 && preferredEdit) {
+            var prefOwner = _findOwnerForTextEdit(preferredEdit);
+            if (prefOwner) targetBid = prefOwner.bid;
+        }
+        if (targetBid === -1) return null;
+
+        var bIdx = _findBlockIndex(targetBid);
+        if (bIdx === -1) return null;
+        var blk = list[bIdx];
+        var ldr = _getDelegateItemForBid(targetBid);
+        var delItem = (ldr && ldr.item) ? ldr.item : null;
+        if (!delItem) return null;
+
+        if (blk.type === "list") {
+            var isMultiList = Boolean(delItem.hasMultiItemSelection || (typeof delItem.hasMultipleItemsSelected === "function" && delItem.hasMultipleItemsSelected()));
+            if (isMultiList) {
+                if (typeof delItem.getSelectionDisplayBounds === "function") {
+                    var bounds = delItem.getSelectionDisplayBounds();
+                    if (bounds && bounds.end >= bounds.start) {
+                        return {
+                            list: list,
+                            sel: {
+                                startBid: targetBid,
+                                startPos: bounds.start,
+                                endBid: targetBid,
+                                endPos: bounds.end,
+                                selectedBids: [targetBid],
+                                wholeBlocks: false
+                            }
+                        };
+                    }
+                }
+                if (typeof delItem.selectedItemRange === "function") {
+                    var rng = delItem.selectedItemRange();
+                    var spans = RangeOps.listItemSpans(blk.raw || "");
+                    if (rng && spans.length > 0) {
+                        var fIdx = Math.max(0, Math.min(spans.length - 1, rng.from));
+                        var tIdx = Math.max(fIdx, Math.min(spans.length - 1, rng.to));
+                        return {
+                            list: list,
+                            sel: {
+                                startBid: targetBid,
+                                startPos: spans[fIdx].dispStart,
+                                endBid: targetBid,
+                                endPos: spans[tIdx].dispStart + spans[tIdx].dispLen,
+                                selectedBids: [targetBid],
+                                wholeBlocks: false
+                            }
+                        };
+                    }
+                }
+            }
+            var teList = _getActiveTextEditForBlock(delItem, preferredEdit);
+            if (teList && teList.selectionStart !== teList.selectionEnd) {
+                var ownerL = _findOwnerForTextEdit(teList);
+                var itIdx = (ownerL && ownerL.itemIdx >= 0) ? ownerL.itemIdx : (typeof delItem.activeItemIndex === "number" ? delItem.activeItemIndex : 0);
+                var spansSingle = RangeOps.listItemSpans(blk.raw || "");
+                if (itIdx >= 0 && itIdx < spansSingle.length) {
+                    var pLenL = 0;
+                    if (typeof delItem.itemHeadingPrefixLen === "function") {
+                        pLenL = delItem.itemHeadingPrefixLen(itIdx);
+                    }
+                    var lsMin = Math.min(teList.selectionStart, teList.selectionEnd);
+                    var lsMax = Math.max(teList.selectionStart, teList.selectionEnd);
+                    return {
+                        list: list,
+                        sel: {
+                            startBid: targetBid,
+                            startPos: spansSingle[itIdx].dispStart + pLenL + lsMin,
+                            endBid: targetBid,
+                            endPos: spansSingle[itIdx].dispStart + pLenL + lsMax,
+                            wholeBlocks: false
+                        }
+                    };
+                }
+            }
+            return null;
+        }
+
+        if (blk.type === "table") {
+            var tblSel = (typeof delItem.getSelectedText === "function") ? delItem.getSelectedText() : "";
+            if (tblSel !== "") return { directText: tblSel, bid: targetBid };
+            return null;
+        }
+
+        var te = _getActiveTextEditForBlock(delItem, preferredEdit);
+        if (te && te.selectionStart !== te.selectionEnd) {
+            return {
+                list: list,
+                sel: {
+                    startBid: targetBid,
+                    startPos: Math.min(te.selectionStart, te.selectionEnd),
+                    endBid: targetBid,
+                    endPos: Math.max(te.selectionStart, te.selectionEnd),
+                    wholeBlocks: false
+                }
+            };
+        }
+
+        var directTxt = (typeof delItem.getSelectedText === "function") ? delItem.getSelectedText() : "";
+        if (directTxt !== "") return { directText: directTxt, bid: targetBid };
+        return null;
+    }
+
     function hasMultiItemSelectionActive() {
         if (root.hasBlockSelection) return true;
         var bid = root.activeBlockBid !== -1 ? root.activeBlockBid : root.focusedSelectionBid;
@@ -1191,469 +1454,474 @@ Flickable {
     }
 
     function getSelectedText() {
-        if (!hasBlockSelection) {
-            var targetBid = root.activeBlockBid !== -1 ? root.activeBlockBid : root.focusedSelectionBid;
-            if (targetBid !== -1) {
-                var curLoader = _getDelegateItemForBid(targetBid);
-                if (curLoader && curLoader.item && typeof curLoader.item.getSelectedText === "function") {
-                    return curLoader.item.getSelectedText();
-                }
-            }
-            return "";
-        }
-
-        var anchorIdx = _findBlockIndex(root.selAnchorBid);
-        var curIdx = _findBlockIndex(root.selCurrentBid);
-        if (anchorIdx === -1 || curIdx === -1) {
-            var partsFallback = [];
-            for (var i = 0; i < blocksModel.count; i++) {
-                var b = blocksModel.get(i);
-                if (root.selectedBids && root.selectedBids[b.bid] === true) {
-                    var ldr = _getDelegateItemForBid(b.bid);
-                    var t = (ldr && ldr.item && typeof ldr.item.getSelectedText === "function") ? ldr.item.getSelectedText() : "";
-                    if (t === "" && ldr && ldr.item && typeof ldr.item.getTextContent === "function") t = ldr.item.getTextContent();
-                    if (t === "") t = b.raw || "";
-                    partsFallback.push(t);
-                }
-            }
-            return partsFallback.join("\n\n");
-        }
-
-        var startIdx = Math.min(anchorIdx, curIdx);
-        var endIdx = Math.max(anchorIdx, curIdx);
-        var startPos = (anchorIdx <= curIdx) ? root.selAnchorPos : root.selCurrentPos;
-        var endPos = (anchorIdx <= curIdx) ? root.selCurrentPos : root.selAnchorPos;
-
-        if (startIdx === endIdx) {
-            var singleLdr = blocksRepeater.itemAt(startIdx);
-            if (singleLdr && singleLdr.item && typeof singleLdr.item.getSelectedText === "function") {
-                var st = singleLdr.item.getSelectedText();
-                if (st !== "") return st;
-            }
-            var singleB = blocksModel.get(startIdx);
-            var singleRaw = singleB ? (singleB.raw || "") : "";
-            var p1 = Math.max(0, Math.min(singleRaw.length, Math.min(startPos, endPos)));
-            var p2 = Math.max(0, Math.min(singleRaw.length, Math.max(startPos, endPos)));
-            return singleRaw.substring(p1, p2);
-        }
-
-        var parts = [];
-        for (var k = startIdx; k <= endIdx; k++) {
-            var bK = blocksModel.get(k);
-            if (!bK) continue;
-            var ldrK = blocksRepeater.itemAt(k);
-            var blockText = "";
-
-            if (k === startIdx) {
-                if (ldrK && ldrK.item && typeof ldrK.item.getSelectedText === "function") {
-                    blockText = ldrK.item.getSelectedText();
-                }
-                if (blockText === "") {
-                    var rawS = bK.raw || "";
-                    blockText = rawS.substring(Math.max(0, Math.min(rawS.length, startPos)));
-                }
-            } else if (k === endIdx) {
-                if (ldrK && ldrK.item && typeof ldrK.item.getSelectedText === "function") {
-                    blockText = ldrK.item.getSelectedText();
-                }
-                if (blockText === "") {
-                    var rawE = bK.raw || "";
-                    blockText = rawE.substring(0, Math.max(0, Math.min(rawE.length, endPos)));
-                }
-            } else {
-                if (ldrK && ldrK.item && typeof ldrK.item.getTextContent === "function") {
-                    blockText = ldrK.item.getTextContent();
-                }
-                if (blockText === "") blockText = bK.raw || "";
-            }
-
-            parts.push(blockText);
-        }
-
-        return parts.join("\n\n");
+        if (!root.readOnly) _flushActiveBlockRawToModel();
+        var spec = _buildSelectionSpec();
+        if (!spec) return "";
+        if (spec.directText !== undefined) return spec.directText;
+        return RangeOps.extractPlain(spec.list, spec.sel, { readOnly: root.readOnly });
     }
 
-    function deleteSelectedRange() {
-        replaceSelectedRange("");
-    }
+    function _formatReplacementForTarget(startBlock, rawStart, suffix, replText) {
+        var repl = _normalizeClipNewlines(replText);
+        if (!startBlock || repl === "") return repl;
+        var type = startBlock.type || "paragraph";
+        var sRaw = startBlock.raw || "";
+        var prefix = sRaw.substring(0, Math.max(0, Math.min(sRaw.length, rawStart)));
 
-    function replaceSelectedRange(replacementText) {
-        if (!hasBlockSelection) {
-            if (root.activeBlockBid !== -1) {
-                var curLoader = _getDelegateItemForBid(root.activeBlockBid);
-                if (curLoader && curLoader.item) {
-                    if (replacementText === "") {
-                        if (typeof curLoader.item.deleteSelectedText === "function") {
-                            curLoader.item.deleteSelectedText();
-                        }
-                    } else if (typeof curLoader.item.replaceSelectedText === "function") {
-                        curLoader.item.replaceSelectedText(replacementText);
-                    }
+        if (type === "list") {
+            var spans = RangeOps.listItemSpans(sRaw);
+            var hitIdx = spans.length - 1;
+            for (var si = 0; si < spans.length; si++) {
+                if (rawStart <= spans[si].rawEnd) {
+                    hitIdx = si;
+                    break;
                 }
             }
-            return;
-        }
+            var parsedItems = LP.parseList(sRaw);
+            var baseIt = (hitIdx >= 0 && hitIdx < parsedItems.length) ? parsedItems[hitIdx] : { indent: "", marker: "-", spacing: " ", isTask: false, checked: false };
+            var baseIndent = baseIt.indent || "";
+            var baseMarker = baseIt.marker || "-";
+            var baseSpacing = baseIt.spacing || " ";
+            var baseIsTask = !!baseIt.isTask;
+            var hitSpan = (hitIdx >= 0 && hitIdx < spans.length) ? spans[hitIdx] : null;
+            var preInItem = hitSpan ? sRaw.substring(hitSpan.textStart, Math.max(hitSpan.textStart, rawStart)) : "";
 
-        _saveSnapshot();
-
-        var anchorIdx = _findBlockIndex(root.selAnchorBid);
-        var curIdx = _findBlockIndex(root.selCurrentBid);
-
-        if (anchorIdx === -1 || curIdx === -1) {
-            deleteSelectedBlocks(replacementText);
-            return;
-        }
-
-        var startIdx = Math.min(anchorIdx, curIdx);
-        var endIdx = Math.max(anchorIdx, curIdx);
-        var startPos = (anchorIdx <= curIdx) ? root.selAnchorPos : root.selCurrentPos;
-        var endPos = (anchorIdx <= curIdx) ? root.selCurrentPos : root.selAnchorPos;
-
-        var startLdr = blocksRepeater.itemAt(startIdx);
-        var endLdr = blocksRepeater.itemAt(endIdx);
-        var rawStartPos = (startLdr && startLdr.item && typeof startLdr.item.rawPosFromDisplay === "function")
-            ? startLdr.item.rawPosFromDisplay(startPos) : startPos;
-        var rawEndPos = (endLdr && endLdr.item && typeof endLdr.item.rawPosFromDisplay === "function")
-            ? endLdr.item.rawPosFromDisplay(endPos) : endPos;
-
-        if (startIdx === endIdx) {
-            var bSame = blocksModel.get(startIdx);
-            var isMultiSame = (startLdr && startLdr.item && typeof startLdr.item.hasMultipleItemsSelected === "function")
-                ? startLdr.item.hasMultipleItemsSelected()
-                : (startLdr && startLdr.item && startLdr.item.hasMultiItemSelection);
-            if (isMultiSame) {
-                startLdr.item.deleteMultiItemSelection(replacementText);
-                clearBlockSelection();
-                root._activeBlockDirty = false;
-                _saveSnapshot();
-                contentModified();
-                debouncedMarkdownTimer.restart();
-                return;
-            }
-            var rawSame = bSame ? (bSame.raw || "") : "";
-            var p1 = Math.max(0, Math.min(rawSame.length, Math.min(rawStartPos, rawEndPos)));
-            var p2 = Math.max(0, Math.min(rawSame.length, Math.max(rawStartPos, rawEndPos)));
-            var repSame = (typeof replacementText === "string") ? replacementText : "";
-            var newRawSame = rawSame.substring(0, p1) + repSame + rawSame.substring(p2);
-            root._batchEditing = true;
-            try {
-                onBlockRawChanged(bSame.bid, newRawSame);
-            } finally {
-                root._batchEditing = false;
-            }
-            clearBlockSelection();
-            root.activeBlockBid = bSame.bid;
-            root._activeBlockDirty = false;
-            _syncLoadedDelegates();
-            _saveSnapshot();
-            contentModified();
-            debouncedMarkdownTimer.restart();
-            var curDispOffsetSame = (startLdr && startLdr.item && typeof startLdr.item.rawPrefixLength === "function")
-                ? Math.max(0, (p1 + repSame.length) - startLdr.item.rawPrefixLength())
-                : (p1 + repSame.length);
-            safeFocusDelegate(bSame.bid, curDispOffsetSame);
-            return;
-        }
-
-        var startB = blocksModel.get(startIdx);
-        var endB = blocksModel.get(endIdx);
-        var startRaw = startB ? (startB.raw || "") : "";
-        var endRaw = endB ? (endB.raw || "") : "";
-        var origEndSep = (endB && endB.sep) ? endB.sep : "\n\n";
-
-        var clStart = Math.max(0, Math.min(startRaw.length, rawStartPos));
-        var clEnd = Math.max(0, Math.min(endRaw.length, rawEndPos));
-        var prefix = startRaw.substring(0, clStart);
-        var suffix = endRaw.substring(clEnd);
-        var repStr = (typeof replacementText === "string") ? replacementText : "";
-        var merged = prefix + repStr + suffix;
-
-        var splitRes = BlockModel.splitBlocks(merged);
-        var newBlocks = (splitRes && splitRes.blocks) ? splitRes.blocks : [];
-        if (newBlocks.length === 0) {
-            newBlocks = [{
-                bid: startB.bid,
-                type: "paragraph",
-                raw: "",
-                sep: origEndSep
-            }];
-        }
-
-        var targetBid = startB.bid;
-        var targetCursorOffset = 0;
-
-        root._batchEditing = true;
-        try {
-            for (var rm = endIdx; rm > startIdx; rm--) {
-                blocksModel.remove(rm);
-            }
-            var firstNb = newBlocks[0];
-            var firstSep = (newBlocks.length === 1) ? origEndSep : (firstNb.sep || "\n\n");
-            blocksModel.setProperty(startIdx, "sep", firstSep);
-            blocksModel.setProperty(startIdx, "raw", firstNb.raw || "");
-            if (blocksModel.get(startIdx).type !== firstNb.type) {
-                blocksModel.setProperty(startIdx, "type", firstNb.type);
-            }
-            var createdBids = [startB.bid];
-            for (var ins = 1; ins < newBlocks.length; ins++) {
-                var nb = newBlocks[ins];
-                var nextBid = BlockModel.getNextBid();
-                createdBids.push(nextBid);
-                blocksModel.insert(startIdx + ins, {
-                    bid: nextBid,
-                    type: nb.type,
-                    raw: nb.raw || "",
-                    sep: (ins === newBlocks.length - 1) ? origEndSep : (nb.sep || "\n\n")
+            var hasNl = repl.indexOf("\n") !== -1;
+            var lines = repl.split("\n");
+            var markerRe = /^([ \t]*)([-*+]|\d+[.)])[ \t]+(?:\[([ xX])\][ \t]+)?(.*)$/;
+            var allMarked = lines.length > 0;
+            var parsedLines = [];
+            var minIndentLen = -1;
+            for (var li = 0; li < lines.length; li++) {
+                var mm = lines[li].match(markerRe);
+                if (!mm) allMarked = false;
+                var indLen = mm ? mm[1].length : 0;
+                if (mm && (minIndentLen === -1 || indLen < minIndentLen)) minIndentLen = indLen;
+                parsedLines.push(mm ? {
+                    indent: mm[1] || "",
+                    marker: mm[2] || baseMarker,
+                    hasTask: mm[3] !== undefined,
+                    checked: (mm[3] || "").toLowerCase() === "x",
+                    text: mm[4] || ""
+                } : {
+                    indent: "",
+                    marker: baseMarker,
+                    hasTask: baseIsTask,
+                    checked: false,
+                    text: lines[li]
                 });
             }
 
-            var wantedGlobal = prefix.length + repStr.length;
-            var walked = (splitRes && splitRes.lead) ? splitRes.lead.length : 0;
-            for (var bi = 0; bi < newBlocks.length; bi++) {
-                var blkRaw = newBlocks[bi].raw || "";
-                var blkLen = blkRaw.length;
-                if (wantedGlobal <= walked + blkLen || bi === newBlocks.length - 1) {
-                    targetBid = createdBids[bi];
-                    var relOff = Math.max(0, Math.min(blkLen, wantedGlobal - walked));
-                    if (newBlocks[bi].type === "heading") {
-                        var hm = blkRaw.match(/^[ \t]*#{1,6}[ \t]+/);
-                        relOff = hm ? Math.max(0, relOff - hm[0].length) : relOff;
-                    } else if (newBlocks[bi].type === "quote") {
-                        var qm = blkRaw.match(/^[ \t]*>[ \t]?/);
-                        relOff = qm ? Math.max(0, relOff - qm[0].length) : relOff;
-                    }
-                    targetCursorOffset = relOff;
-                    break;
+            if (!hasNl && parsedLines.length === 1 && parsedLines[0].text !== lines[0]) {
+                if (preInItem === "") {
+                    return parsedLines[0].text;
                 }
-                walked += blkLen + ((newBlocks[bi].sep || "\n\n").length);
+            }
+
+            if (hasNl) {
+                var outLines = [];
+                for (var oi = 0; oi < lines.length; oi++) {
+                    var pl = parsedLines[oi];
+                    var stripped = allMarked ? pl.text : lines[oi].replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/, "");
+                    if (oi === 0) {
+                        outLines.push(stripped);
+                    } else {
+                        var relExtra = "";
+                        if (allMarked && minIndentLen >= 0) {
+                            var extraCnt = Math.max(0, pl.indent.length - minIndentLen);
+                            for (var ec = 0; ec < extraCnt; ec++) relExtra += " ";
+                        }
+                        var mk = allMarked ? pl.marker : baseMarker;
+                        var tStr = (allMarked ? pl.hasTask : baseIsTask)
+                            ? (pl.checked ? "[x] " : "[ ] ")
+                            : "";
+                        outLines.push(baseIndent + relExtra + mk + baseSpacing + tStr + stripped);
+                    }
+                }
+                return outLines.join("\n");
+            }
+            return repl;
+        }
+
+        if (type === "heading") {
+            if (repl.indexOf("\n") !== -1) {
+                var hLines = repl.split("\n");
+                var firstH = hLines[0];
+                var restH = hLines.slice(1).join("\n");
+                return firstH + (restH !== "" ? "\n\n" + restH : "");
+            }
+            return repl;
+        }
+
+        if (type === "quote") {
+            if (repl.indexOf("\n") !== -1) {
+                var lastNl = prefix.lastIndexOf("\n");
+                var curLinePref = prefix.substring(lastNl + 1);
+                var qm = curLinePref.match(/^([ \t]*(?:>[ \t]?)+)/);
+                var qPrefix = qm ? qm[1] : "> ";
+                var qLines = repl.split("\n");
+                var qOut = [qLines[0].replace(/^[ \t]*>[ \t]?/, "")];
+                for (var qi = 1; qi < qLines.length; qi++) {
+                    qOut.push(qPrefix + qLines[qi].replace(/^[ \t]*>[ \t]?/, ""));
+                }
+                return qOut.join("\n");
+            }
+            return repl;
+        }
+
+        if (type === "paragraph") {
+            var resPara = repl;
+            var startsBlock = /^(?:#{1,6}[ \t]|[-*+][ \t]|\d+[.)][ \t]|>[ \t]?|```|~~~|\$\$|\||(?:---|\*\*\*|___)[ \t]*$|<[a-zA-Z])/m.test(repl.split("\n")[0] || "");
+            if (prefix.length > 0 && !/\n$/.test(prefix) && startsBlock) {
+                resPara = "\n\n" + resPara;
+            }
+            var linesPara = repl.split("\n");
+            var lastParaLine = linesPara[linesPara.length - 1] || "";
+            var endsBlock = repl.indexOf("\n\n") !== -1 || /^(?:```|~~~|\$\$|\||#{1,6}[ \t]|[-*+][ \t]|\d+[.)][ \t]|>[ \t]?|(?:---|\*\*\*|___)[ \t]*$|<\/?[a-zA-Z])/.test(lastParaLine);
+            if (suffix.length > 0 && !/^\n/.test(suffix) && endsBlock) {
+                resPara = resPara + "\n\n";
+            }
+            return resPara;
+        }
+
+        return repl;
+    }
+
+    function _applyRangeResultToModel(res) {
+        if (!res || !Array.isArray(res.blocks)) return;
+        var sIdx = Math.max(0, res.startIdx);
+        var eIdx = Math.max(sIdx, res.endIdx);
+        var insCount = Math.max(0, res.insertedCount);
+        var newSlice = res.blocks.slice(sIdx, sIdx + insCount);
+
+        var origStartB = (sIdx < blocksModel.count) ? blocksModel.get(sIdx) : null;
+        var origEndB = (eIdx < blocksModel.count) ? blocksModel.get(eIdx) : origStartB;
+        var origEndSep = (origEndB && origEndB.sep !== undefined) ? origEndB.sep : "\n\n";
+        var startBid = origStartB ? origStartB.bid : BlockModel.getNextBid();
+
+        var createdBids = [];
+        root._batchEditing = true;
+        try {
+            for (var rm = eIdx; rm > sIdx; rm--) {
+                if (rm < blocksModel.count) blocksModel.remove(rm);
+            }
+            if (newSlice.length === 0) {
+                newSlice = [{ type: "paragraph", raw: "", sep: origEndSep }];
+            }
+            for (var bi = 0; bi < newSlice.length; bi++) {
+                var nb = newSlice[bi];
+                var nbRaw = nb.raw || "";
+                if (nb.type === "list") {
+                    nbRaw = LP.serializeList(LP.parseList(nbRaw));
+                }
+                var nbType = nb.type || "paragraph";
+                var nbSep = (bi === newSlice.length - 1) ? origEndSep : (nb.sep !== undefined ? nb.sep : "\n\n");
+                if (bi === 0 && sIdx < blocksModel.count) {
+                    blocksModel.setProperty(sIdx, "sep", nbSep);
+                    blocksModel.setProperty(sIdx, "raw", nbRaw);
+                    if (blocksModel.get(sIdx).type !== nbType) {
+                        blocksModel.setProperty(sIdx, "type", nbType);
+                    }
+                    createdBids.push(startBid);
+                } else {
+                    var nextBid = BlockModel.getNextBid();
+                    createdBids.push(nextBid);
+                    blocksModel.insert(sIdx + bi, {
+                        bid: nextBid,
+                        type: nbType,
+                        raw: nbRaw,
+                        sep: nbSep
+                    });
+                }
             }
         } finally {
             root._batchEditing = false;
         }
 
+        var localCursorIdx = Math.max(0, Math.min(createdBids.length - 1, res.cursorBlockIdx - sIdx));
+        var targetBid = createdBids[localCursorIdx] || startBid;
+        var targetDispPos = Math.max(0, res.cursorDispPos || 0);
+
         clearBlockSelection();
         root.activeBlockBid = targetBid;
         root._activeBlockDirty = false;
+        _recomputeHiddenBlocks();
         _syncLoadedDelegates();
-        _saveSnapshot();
-        contentModified();
-        debouncedMarkdownTimer.restart();
-        safeFocusDelegate(targetBid, targetCursorOffset);
+        safeFocusDelegate(targetBid, targetDispPos);
+    }
+
+    function deleteSelectedRange() {
+        deleteSelection("");
+    }
+
+    function deleteSelection(replacementText, preferredEdit) {
+        if (root.readOnly) return false;
+        return replaceSelectedRange(typeof replacementText === "string" ? replacementText : "", preferredEdit);
+    }
+
+    function replaceSelectedRange(replacementText, preferredEdit) {
+        if (root.readOnly) return false;
+        var rep = (typeof replacementText === "string") ? replacementText : "";
+        return _withUndoStep(function() {
+            var spec = _buildSelectionSpec(preferredEdit);
+            if (!spec) return false;
+
+            if (spec.directText !== undefined) {
+                var ldr = _getDelegateItemForBid(spec.bid);
+                if (ldr && ldr.item) {
+                    if (rep === "" && typeof ldr.item.deleteSelectedText === "function") {
+                        ldr.item.deleteSelectedText();
+                        return true;
+                    }
+                    if (typeof ldr.item.replaceSelectedText === "function") {
+                        ldr.item.replaceSelectedText(rep);
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            var opts = { readOnly: root.readOnly };
+            var nr = RangeOps.normalizeRange(spec.list, spec.sel, opts);
+            if (!nr) return false;
+
+            var startB = spec.list[nr.startIdx];
+            var endB = spec.list[nr.endIdx];
+            var eRaw = endB.raw || "";
+            var suffix = eRaw.substring(Math.max(0, Math.min(eRaw.length, nr.rawEnd)));
+            var formattedRep = _formatReplacementForTarget(startB, nr.rawStart, suffix, rep);
+            var res = RangeOps.replaceRange(spec.list, spec.sel, formattedRep, opts);
+            _applyRangeResultToModel(res);
+            return true;
+        });
+    }
+
+    function clipboardCopy(preferredEdit) {
+        if (!root.readOnly) _flushActiveBlockRawToModel();
+        var spec = _buildSelectionSpec(preferredEdit);
+        if (!spec) return "";
+        if (spec.directText !== undefined) {
+            if (spec.directText !== "") _setClipboardData(spec.directText, spec.directText);
+            return spec.directText;
+        }
+        var opts = { readOnly: root.readOnly };
+        var plain = RangeOps.extractPlain(spec.list, spec.sel, opts);
+        var md = RangeOps.extractMarkdown(spec.list, spec.sel, opts);
+        if (plain !== "" || md !== "") {
+            _setClipboardData(plain !== "" ? plain : md, md !== "" ? md : plain);
+        }
+        return plain;
     }
 
     function copySelectedText() {
-        var out = getSelectedText();
-        if (out !== "") {
-            copyText(out);
-        }
-        return out;
+        return clipboardCopy();
     }
 
-    // F23: punto único de pegado. Si el portapapeles no trae texto (o solo
-    // espacios) se delega al modal para pegar imagen (misma vía que el botón).
-    // Política: si hay texto E imagen a la vez, gana el texto; la imagen queda
-    // disponible con Ctrl+Shift+V. Devuelve true si consumió el evento para que
-    // el TextEdit no haga su pegado nativo (que con una imagen no hace nada y
-    // encima acepta la tecla, bloqueando la rama del modal).
-    function handlePaste(targetEdit) {
-        if (!targetEdit) return false;
+    function clipboardCut(preferredEdit) {
+        var copied = clipboardCopy(preferredEdit);
+        if (!root.readOnly) {
+            deleteSelection("", preferredEdit);
+        }
+        return copied;
+    }
 
-        NotesService.checkClipboardForImage(
-            function() {
-                console.log("[PasteImg] Imagen detectada en portapapeles -> delegando a pasteClipboardImage()");
-                if (root.editorModal && typeof root.editorModal.pasteClipboardImage === "function") {
-                    root.editorModal.pasteClipboardImage();
-                } else if (NotesService.activeNote) {
-                    var nKey = NotesService.activeNote.key || NotesService.activeNote.slug;
-                    NotesService.attachImage(nKey, "clipboard", function(tag, err) {
-                        if (!err && tag) root.insertImageBlock(tag, "imagen");
-                    });
-                }
-            },
-            function() {
-                var clipText = (typeof Quickshell.clipboardText === "string") ? Quickshell.clipboardText : "";
-                if (!clipText || clipText.trim() === "") {
+    // F23: punto único de pegado. Si hay texto en portapapeles gana el texto
+    // (soporte síncrono y Markdown interno); si viene vacío se consulta imagen.
+    function clipboardPaste(targetEdit) {
+        if (root.readOnly) return false;
+
+        var sysClip = _rawSystemClipboard();
+        if (!sysClip || sysClip.trim() === "") {
+            NotesService.checkClipboardForImage(
+                function() {
                     if (root.editorModal && typeof root.editorModal.pasteClipboardImage === "function") {
                         root.editorModal.pasteClipboardImage();
+                    } else if (NotesService.activeNote) {
+                        var nKey = NotesService.activeNote.key || NotesService.activeNote.slug;
+                        NotesService.attachImage(nKey, "clipboard", function(tag, err) {
+                            if (!err && tag) root.insertImageBlock(tag, "imagen");
+                        });
                     }
-                    return;
-                }
-
-                var trimmed = clipText.trim();
-                // Si el texto es una ruta local o URI file:// hacia una imagen, adjuntarla como imagen
-                if (/^(file:\/\/|\/).+\.(png|jpe?g|webp|gif|svg|bmp)$/i.test(trimmed) && NotesService.activeNote) {
-                    var cleanPath = trimmed.startsWith("file://") ? decodeURIComponent(trimmed.substring(7)) : trimmed;
-                    var nKey2 = NotesService.activeNote.key || NotesService.activeNote.slug;
-                    NotesService.attachImage(nKey2, cleanPath, function(tag, err) {
-                        if (!err && tag) root.insertImageBlock(tag, "imagen");
-                    });
-                    return;
-                }
-
-                clipText = clipText.replace(/[\u2028\u2029]/g, "\n");
-
-                var s = targetEdit.selectionStart;
-                var e = targetEdit.selectionEnd;
-                var isUrl = /^https?:\/\/[^\s]+$/.test(trimmed);
-
-                if (s !== e && isUrl) {
-                    var sel = targetEdit.selectedText;
-                    var mdLink = "[" + sel + "](" + trimmed + ")";
-                    targetEdit.remove(s, e);
-                    targetEdit.insert(s, mdLink);
-                    targetEdit.select(s + mdLink.length, s + mdLink.length);
-                    return;
-                }
-
-                // Auto-conversión de texto tabular TSV/CSV pegado en párrafo vacío -> tabla Markdown
-                var pastedTable = TP.parseDelimitedText(clipText);
-                if (pastedTable) {
-                    var tblBid = root.activeBlockBid;
-                    var tblIdx = root._findBlockIndex(tblBid);
-                    if (tblIdx !== -1) {
-                        var tblBlock = root.blocksModel.get(tblIdx);
-                        if (tblBlock && tblBlock.type === "paragraph" && Inline.plainText(targetEdit).trim() === "") {
-                            var mdTable = TP.serializeTable(pastedTable);
-                            root._saveSnapshot();
-                            root.blocksModel.setProperty(tblIdx, "type", "table");
-                            root.blocksModel.setProperty(tblIdx, "raw", mdTable);
-                            root.activeBlockBid = tblBid;
-                            root._saveSnapshot();
-                            root.safeFocusDelegate(tblBid, "cell_0_0");
-                            root.contentModified();
-                            root.debouncedMarkdownTimer.restart();
-                            return;
-                        }
-                    }
-                }
-
-                // Multi-block paste: si el texto pegado contiene múltiples párrafos o bloques compuestos
-                var hasMultiLine = clipText.indexOf("\n") !== -1;
-                var isCompositePaste = (clipText.indexOf("\n\n") !== -1 || /^(?:```|~~~|\$\$|\||#{1,6}\s|[-*+]\s|\d+[.)]\s|>[ \t]?|(?:---|\*\*\*|___)\s*$|<[a-zA-Z])/m.test(clipText));
-                var curBidP = root.activeBlockBid;
-                var blockIdxP = root._findBlockIndex(curBidP);
-                if (blockIdxP !== -1) {
-                    var curBlockP = root.blocksModel.get(blockIdxP);
-                    if (curBlockP && curBlockP.type === "list" && hasMultiLine) {
-                        var listLdr = root._getDelegateItemForBid(curBidP);
-                        if (listLdr && listLdr.item) {
-                            var listIsMulti = (typeof listLdr.item.hasMultipleItemsSelected === "function")
-                                ? listLdr.item.hasMultipleItemsSelected()
-                                : !!listLdr.item.hasMultiItemSelection;
-                            if (listIsMulti && typeof listLdr.item.deleteMultiItemSelection === "function") {
-                                root._saveSnapshot();
-                                listLdr.item.deleteMultiItemSelection(clipText);
-                                root._saveSnapshot();
-                                root.contentModified();
-                                root.debouncedMarkdownTimer.restart();
-                                return;
-                            }
-                            var aItemIdx = (typeof listLdr.item.activeItemIndex === "number") ? listLdr.item.activeItemIndex : 0;
-                            var parsedL = LP.parseList(curBlockP.raw || "");
-                            if (parsedL && aItemIdx >= 0 && aItemIdx < parsedL.length) {
-                                var fullItemDisp = Inline.plainText(targetEdit);
-                                var sMinL = (s !== e) ? Math.min(s, e) : targetEdit.cursorPosition;
-                                var sMaxL = (s !== e) ? Math.max(s, e) : targetEdit.cursorPosition;
-                                var preItem = fullItemDisp.substring(0, sMinL);
-                                var postItem = fullItemDisp.substring(sMaxL);
-                                var pastedListLines = clipText.replace(/\r\n?/g, "\n").split("\n").map(function(pl) {
-                                    return pl.replace(/^\s*(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/, "");
-                                });
-                                var baseIt = parsedL[aItemIdx];
-                                root._saveSnapshot();
-                                var newListItems = [];
-                                for (var plIdx = 0; plIdx < pastedListLines.length; plIdx++) {
-                                    var itemTxt = pastedListLines[plIdx];
-                                    if (plIdx === 0) itemTxt = preItem + itemTxt;
-                                    if (plIdx === pastedListLines.length - 1) itemTxt = itemTxt + postItem;
-                                    newListItems.push({
-                                        indent: baseIt.indent || "",
-                                        marker: baseIt.marker || "-",
-                                        spacing: baseIt.spacing || " ",
-                                        isTask: !!baseIt.isTask,
-                                        checked: (plIdx === 0) ? !!baseIt.checked : false,
-                                        text: itemTxt
-                                    });
-                                }
-                                Array.prototype.splice.apply(parsedL, [aItemIdx, 1].concat(newListItems));
-                                var serializedPaste = LP.serializeList(parsedL);
-                                root._batchEditing = true;
-                                try {
-                                    root.blocksModel.setProperty(blockIdxP, "raw", serializedPaste);
-                                    if (typeof listLdr.item._reloadFromRaw === "function") listLdr.item._reloadFromRaw();
-                                } finally {
-                                    root._batchEditing = false;
-                                }
-                                root._activeBlockDirty = false;
-                                root._saveSnapshot();
-                                root.contentModified();
-                                root.debouncedMarkdownTimer.restart();
-                                var endListIdx = aItemIdx + newListItems.length - 1;
-                                var endListPos = (pastedListLines.length === 1 ? preItem.length : 0) + pastedListLines[pastedListLines.length - 1].length;
-                                Qt.callLater(function() {
-                                    if (listLdr && listLdr.item && typeof listLdr.item.focusItemAt === "function") {
-                                        listLdr.item.focusItemAt(endListIdx, endListPos);
-                                    }
-                                });
-                                return;
-                            }
-                        }
-                    }
-                    if (isCompositePaste && curBlockP && curBlockP.type === "paragraph") {
-                        var fullCurrent = Inline.plainText(targetEdit);
-                        var selMin = (s !== e) ? Math.min(s, e) : targetEdit.cursorPosition;
-                        var selMax = (s !== e) ? Math.max(s, e) : targetEdit.cursorPosition;
-                        var preText = fullCurrent.substring(0, selMin);
-                        var postText = fullCurrent.substring(selMax);
-                        var combined = (preText ? preText + (preText.endsWith("\n") ? "\n" : "\n\n") : "")
-                                     + clipText
-                                     + (postText ? (postText.startsWith("\n") ? "\n" : "\n\n") + postText : "");
-                        var resBlocks = BlockModel.splitBlocks(combined);
-                        if (resBlocks.blocks && (resBlocks.blocks.length > 1 || (resBlocks.blocks.length === 1 && resBlocks.blocks[0].type !== curBlockP.type))) {
-                            root._saveSnapshot();
-                            var origPasteSep = curBlockP.sep || "\n\n";
+                },
+                function() {
+                    if (sysClip && sysClip !== "" && targetEdit && !targetEdit.readOnly) {
+                        _withUndoStep(function() {
+                            var sW = targetEdit.selectionStart;
+                            var eW = targetEdit.selectionEnd;
                             root._batchEditing = true;
                             try {
-                                root.blocksModel.remove(blockIdxP);
-                                for (var b = 0; b < resBlocks.blocks.length; b++) {
-                                    var rbP = resBlocks.blocks[b];
-                                    root.blocksModel.insert(blockIdxP + b, {
-                                        bid: rbP.bid,
-                                        type: rbP.type,
-                                        raw: rbP.raw || "",
-                                        sep: (b === resBlocks.blocks.length - 1) ? origPasteSep : (rbP.sep || "\n\n")
-                                    });
-                                }
+                                if (sW !== eW) targetEdit.remove(sW, eW);
+                                targetEdit.insert(targetEdit.cursorPosition, sysClip);
                             } finally {
                                 root._batchEditing = false;
                             }
-                            var lastInserted = resBlocks.blocks[resBlocks.blocks.length - 1];
-                            root.activeBlockBid = lastInserted.bid;
-                            root._activeBlockDirty = false;
-                            root._syncLoadedDelegates();
-                            root._saveSnapshot();
-                            root.safeFocusDelegate(lastInserted.bid, postText === "" ? -1 : 0);
-                            root.contentModified();
-                            root.debouncedMarkdownTimer.restart();
-                            return;
-                        }
+                            return true;
+                        });
+                    } else if (root.editorModal && typeof root.editorModal.pasteClipboardImage === "function") {
+                        root.editorModal.pasteClipboardImage();
                     }
                 }
+            );
+            return true;
+        }
 
-                root._saveSnapshot();
+        var trimmed = sysClip.trim();
+        if (/^(file:\/\/|\/).+\.(png|jpe?g|webp|gif|svg|bmp)$/i.test(trimmed) && typeof NotesService !== "undefined" && NotesService.activeNote) {
+            var cleanPath = trimmed.startsWith("file://") ? decodeURIComponent(trimmed.substring(7)) : trimmed;
+            var nKey2 = NotesService.activeNote.key || NotesService.activeNote.slug;
+            NotesService.attachImage(nKey2, cleanPath, function(tag, err) {
+                if (!err && tag) root.insertImageBlock(tag, "imagen");
+            });
+            return true;
+        }
+
+        var effClip = _getClipboardMarkdownForPaste(sysClip);
+        var plainNorm = _normalizeClipNewlines(sysClip);
+
+        if (root.hasBlockSelection || root.hasMultiItemSelectionActive()) {
+            return replaceSelectedRange(effClip, targetEdit);
+        }
+
+        if (!targetEdit) {
+            var fbBid = (root.activeBlockBid !== -1) ? root.activeBlockBid
+                : ((blocksModel.count > 0) ? blocksModel.get(0).bid : -1);
+            if (fbBid !== -1) {
+                var fbLdr = _getDelegateItemForBid(fbBid);
+                if (fbLdr && fbLdr.item) {
+                    targetEdit = _getActiveTextEditForBlock(fbLdr.item, null);
+                }
+            }
+        }
+        if (!targetEdit) return false;
+        if (targetEdit.readOnly) {
+            activateTargetForEdit(targetEdit);
+        }
+
+        var owner = _findOwnerForTextEdit(targetEdit);
+        var curBidP = owner ? owner.bid : root.activeBlockBid;
+        var blockIdxP = _findBlockIndex(curBidP);
+        var curBlockP = (blockIdxP !== -1) ? blocksModel.get(blockIdxP) : null;
+        var bTypeP = curBlockP ? (curBlockP.type || "paragraph") : "paragraph";
+
+        if (bTypeP === "code" || bTypeP === "mermaid" || bTypeP === "math" || bTypeP === "html") {
+            return _withUndoStep(function() {
+                var sc = targetEdit.selectionStart;
+                var ec = targetEdit.selectionEnd;
                 root._batchEditing = true;
                 try {
-                    if (s !== e) {
-                        targetEdit.remove(s, e);
-                    }
-                    targetEdit.insert(targetEdit.cursorPosition, clipText);
+                    if (sc !== ec) targetEdit.remove(sc, ec);
+                    targetEdit.insert(targetEdit.cursorPosition, plainNorm);
                 } finally {
                     root._batchEditing = false;
                 }
-                root._saveSnapshot();
+                return true;
+            });
+        }
+
+        if (bTypeP === "table") {
+            var cellTxt = plainNorm.replace(/\n/g, "<br>");
+            return _withUndoStep(function() {
+                var st = targetEdit.selectionStart;
+                var et = targetEdit.selectionEnd;
+                root._batchEditing = true;
+                try {
+                    if (st !== et) targetEdit.remove(st, et);
+                    targetEdit.insert(targetEdit.cursorPosition, cellTxt);
+                } finally {
+                    root._batchEditing = false;
+                }
+                return true;
+            });
+        }
+
+        var s = targetEdit.selectionStart;
+        var e = targetEdit.selectionEnd;
+        var selMin = (s !== e) ? Math.min(s, e) : targetEdit.cursorPosition;
+        var selMax = (s !== e) ? Math.max(s, e) : targetEdit.cursorPosition;
+        var isUrl = /^https?:\/\/[^\s]+$/.test(trimmed);
+
+        if (s !== e && isUrl) {
+            return _withUndoStep(function() {
+                var selTxt = targetEdit.selectedText;
+                var mdLink = "[" + selTxt + "](" + trimmed + ")";
+                root._batchEditing = true;
+                try {
+                    targetEdit.remove(selMin, selMax);
+                    targetEdit.insert(selMin, mdLink);
+                    targetEdit.select(selMin + mdLink.length, selMin + mdLink.length);
+                } finally {
+                    root._batchEditing = false;
+                }
+                return true;
+            });
+        }
+
+        var pastedTable = TP.parseDelimitedText(plainNorm);
+        if (pastedTable && curBlockP && bTypeP === "paragraph" && Inline.plainText(targetEdit).trim() === "") {
+            return _withUndoStep(function() {
+                var mdTable = TP.serializeTable(pastedTable);
+                root.blocksModel.setProperty(blockIdxP, "type", "table");
+                root.blocksModel.setProperty(blockIdxP, "raw", mdTable);
+                root.activeBlockBid = curBidP;
+                root.safeFocusDelegate(curBidP, "cell_0_0");
+                return true;
+            });
+        }
+
+        var hasMultiLine = effClip.indexOf("\n") !== -1;
+        var isComposite = (effClip.indexOf("\n\n") !== -1 || /^(?:```|~~~|\$\$|\||#{1,6}[ \t]|[-*+][ \t]|\d+[.)][ \t]|>[ \t]?|(?:---|\*\*\*|___)[ \t]*$|<[a-zA-Z])/m.test(effClip));
+
+        if (curBlockP && (hasMultiLine || isComposite || (bTypeP === "list" && /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/.test(effClip)))) {
+            return _withUndoStep(function() {
+                var list = _getBlockListSnapshot();
+                var bSnap = list[blockIdxP];
+                var dStart = selMin;
+                var dEnd = selMax;
+                if (bTypeP === "list") {
+                    var ldrL = _getDelegateItemForBid(curBidP);
+                    var itIdx = (owner && owner.itemIdx >= 0) ? owner.itemIdx
+                        : ((ldrL && ldrL.item && typeof ldrL.item.activeItemIndex === "number") ? ldrL.item.activeItemIndex : 0);
+                    var spansP = RangeOps.listItemSpans(bSnap.raw || "");
+                    if (itIdx >= 0 && itIdx < spansP.length) {
+                        var pLenP = (ldrL && ldrL.item && typeof ldrL.item.itemHeadingPrefixLen === "function")
+                            ? ldrL.item.itemHeadingPrefixLen(itIdx) : 0;
+                        dStart = spansP[itIdx].dispStart + pLenP + selMin;
+                        dEnd = spansP[itIdx].dispStart + pLenP + selMax;
+                    }
+                }
+                var selSingle = {
+                    startBid: curBidP,
+                    startPos: dStart,
+                    endBid: curBidP,
+                    endPos: dEnd,
+                    wholeBlocks: false
+                };
+                var nrP = RangeOps.normalizeRange(list, selSingle, { readOnly: root.readOnly });
+                if (!nrP) return false;
+                var suffixP = (bSnap.raw || "").substring(nrP.rawEnd);
+                var repFormatted = _formatReplacementForTarget(bSnap, nrP.rawStart, suffixP, effClip);
+                var rangeRes = RangeOps.replaceRange(list, selSingle, repFormatted, { readOnly: root.readOnly });
+                _applyRangeResultToModel(rangeRes);
+                return true;
+            });
+        }
+
+        return _withUndoStep(function() {
+            root._batchEditing = true;
+            try {
+                if (s !== e) {
+                    targetEdit.remove(selMin, selMax);
+                }
+                targetEdit.insert(targetEdit.cursorPosition, effClip);
+            } finally {
+                root._batchEditing = false;
             }
-        );
-        return true;
+            return true;
+        });
+    }
+
+    function handlePaste(targetEdit) {
+        return clipboardPaste(targetEdit);
     }
 
     property var _tripleBacktickEdit: null
@@ -2082,43 +2350,27 @@ Flickable {
 
         if ((isCtrl && !isShift && !isAlt && event.key === Qt.Key_V) ||
             (isShift && !isCtrl && !isAlt && event.key === Qt.Key_Insert)) {
-            if (root.readOnly) {
-                event.accepted = true;
-                return;
-            }
-            var pasteText = (typeof Quickshell.clipboardText === "string") ? Quickshell.clipboardText : "";
-            if (typeof root.replaceSelectedRange === "function") {
-                root.replaceSelectedRange(pasteText);
-                event.accepted = true;
-                return;
-            }
+            if (!root.readOnly) root.clipboardPaste(null);
+            event.accepted = true;
+            return;
         }
 
         if ((isCtrl && !isShift && !isAlt && event.key === Qt.Key_C) ||
             (isCtrl && !isShift && !isAlt && event.key === Qt.Key_Insert)) {
-            root.copySelectedText();
+            root.clipboardCopy();
             event.accepted = true;
             return;
         }
 
         if ((isCtrl && !isShift && !isAlt && event.key === Qt.Key_X) ||
             (isShift && !isCtrl && !isAlt && event.key === Qt.Key_Delete)) {
-            root.copySelectedText();
-            if (!root.readOnly && typeof root.replaceSelectedRange === "function") {
-                root.replaceSelectedRange("");
-            }
+            root.clipboardCut();
             event.accepted = true;
             return;
         }
 
         if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) {
-            if (root.readOnly) {
-                event.accepted = true;
-                return;
-            }
-            if (typeof root.replaceSelectedRange === "function") {
-                root.replaceSelectedRange("");
-            }
+            if (!root.readOnly) root.deleteSelection("");
             event.accepted = true;
             return;
         }
@@ -2130,17 +2382,13 @@ Flickable {
         }
 
         if (!isCtrl && !isAlt && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
-            if (!root.readOnly && typeof root.replaceSelectedRange === "function") {
-                root.replaceSelectedRange("\n\n");
-            }
+            if (!root.readOnly) root.deleteSelection("\n\n");
             event.accepted = true;
             return;
         }
 
         if (!isCtrl && !isAlt && event.text && event.text.length > 0 && event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter) {
-            if (!root.readOnly && typeof root.replaceSelectedRange === "function") {
-                root.replaceSelectedRange(event.text);
-            }
+            if (!root.readOnly) root.deleteSelection(event.text);
             event.accepted = true;
             return;
         }
@@ -4919,32 +5167,12 @@ Flickable {
         var s = targetEdit.selectionStart;
         var e = targetEdit.selectionEnd;
         if (s === e) return false;
-        var sMin = Math.min(s, e);
-        var sMax = Math.max(s, e);
         if (isCut) {
-            var txt = (typeof targetEdit.selectedText === "string" && targetEdit.selectedText !== "")
-                ? targetEdit.selectedText
-                : (typeof targetEdit.getText === "function" ? targetEdit.getText(sMin, sMax) : "");
-            if (txt !== "") root.copyText(txt);
+            clipboardCut(targetEdit);
+        } else {
+            deleteSelection("", targetEdit);
         }
-        if (!targetEdit.readOnly) {
-            targetEdit.remove(sMin, sMax);
-            return true;
-        }
-        var owner = _findOwnerForTextEdit(targetEdit);
-        if (!owner) return false;
-        _saveSnapshot();
-        if (owner.block.blockData.type === "list" && owner.itemIdx >= 0 && typeof owner.block.activeItemIndex === "number") {
-            owner.block.activeItemIndex = owner.itemIdx;
-        }
-        root.activeBlockBid = owner.bid;
-        if (!targetEdit.readOnly) {
-            targetEdit.forceActiveFocus();
-            targetEdit.select(sMin, sMax);
-            targetEdit.remove(sMin, sMax);
-            return true;
-        }
-        return false;
+        return true;
     }
 
     function _applySnapshot(snapshot) {
