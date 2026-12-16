@@ -2,7 +2,7 @@
 name = "criperto-notes"
 version = "0.4.5"
 edition = "2021"
-authors = ["Tomas <dev@criperto.com>"]
+authors = ["Tomas <135763274+Criperto@users.noreply.github.com>"]
 license = "GPL-3.0-or-later"
 description = "Aplicación nativa de notas en Markdown con editor de bloques y diagramas Mermaid"
 
