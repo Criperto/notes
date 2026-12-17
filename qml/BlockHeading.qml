@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Effects
 import Notas
 import "."
 import "Inline.js" as Inline
@@ -727,17 +726,12 @@ Item {
         Image {
             anchors.centerIn: parent
             width: 11; height: 11
-            source: Theme.iconsPath + "chevron-down.svg"
+            source: Theme.tintedIcon("chevron-down.svg", root.isSectionCollapsed ? Theme.accent : Theme.muted)
             sourceSize: Qt.size(11, 11)
             rotation: root.isSectionCollapsed ? -90 : 0
             Behavior on rotation {
                 enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
                 NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
-            }
-            layer.enabled: visible && !GamemodeService.gamemodeActive
-            layer.effect: MultiEffect {
-                colorization: 1.0
-                colorizationColor: root.isSectionCollapsed ? Theme.accent : Theme.muted
             }
         }
 

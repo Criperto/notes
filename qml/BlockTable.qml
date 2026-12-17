@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Effects
 import QtQuick.Controls
 import Notas
 import "."
@@ -914,14 +913,9 @@ Item {
                             visible: modelData.icon !== ""
                             anchors.verticalCenter: parent.verticalCenter
                             width: 12; height: 12
-                            source: modelData.icon
+                            source: Theme.tintedIcon(modelData.icon, Theme.text)
                             sourceSize: Qt.size(12, 12)
                             rotation: modelData.rot || 0
-                            layer.enabled: visible && !GamemodeService.gamemodeActive
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: Theme.text
-                            }
                         }
 
                         Text {
@@ -971,13 +965,8 @@ Item {
             Image {
                 anchors.centerIn: parent
                 width: 14; height: 14
-                source: Theme.iconsPath + "delete.svg"
+                source: Theme.tintedIcon("delete.svg", delTableMa.containsMouse ? Theme.danger : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.6))
                 sourceSize: Qt.size(14, 14)
-                layer.enabled: true
-                layer.effect: MultiEffect {
-                    colorization: 1.0
-                    colorizationColor: delTableMa.containsMouse ? Theme.danger : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.6)
-                }
             }
 
             MouseArea {
@@ -1441,14 +1430,9 @@ Item {
                                     Image {
                                         anchors.centerIn: parent
                                         width: 14; height: 14
-                                        source: root._getAlignIcon(colIndex)
+                                        source: Theme.tintedIcon(root._getAlignIcon(colIndex), Theme.accent)
                                         sourceSize: Qt.size(14, 14)
                                         opacity: root._getAlign(colIndex) === "none" ? 0.4 : 0.9
-                                        layer.enabled: true
-                                        layer.effect: MultiEffect {
-                                            colorization: 1.0
-                                            colorizationColor: Theme.accent
-                                        }
                                     }
 
                                     MouseArea {

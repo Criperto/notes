@@ -61,6 +61,43 @@ Item {
     property alias editorModal: editorModal
     property alias morphContainer: morphContainer
     property alias undoToast: undoToast
+
+    Timer {
+        id: memoryTrimTimer
+        interval: 150
+        repeat: false
+        onTriggered: {
+            if (typeof SpellService !== "undefined" && typeof SpellService.releaseMemory === "function") {
+                SpellService.releaseMemory();
+            }
+            if (typeof Sys !== "undefined" && typeof Sys.releaseMemory === "function") {
+                Sys.releaseMemory(false);
+            }
+        }
+    }
+
+    function _releaseIdleMemory() {
+        memoryTrimTimer.restart();
+    }
+
+    function unloadIdleModals() {
+        var unloaded = false;
+        if (!NotesService.isEditing && !morphContainer.isExpanded && root.activeMorphSlug === "" && !root._deleteAnimActive && !root._previewCloseAnimActive) {
+            if (editorLoader.active) unloaded = true;
+            editorModal.unload();
+        }
+        if (trashLoader.active && (!trashLoader.item || (!trashLoader.item.isOpen && !trashLoader.item.isClosing))) {
+            trashLoader.active = false;
+            unloaded = true;
+        }
+        if (webClipLoader.active && (!webClipLoader.item || !webClipLoader.item.isOpen)) {
+            webClipLoader.active = false;
+            unloaded = true;
+        }
+        if (unloaded) {
+            root._releaseIdleMemory();
+        }
+    }
     property string keyboardSelectedSlug: ""
     property bool keyboardNavActive: false
     property string initialAction: ""
@@ -639,13 +676,8 @@ Item {
                             Image {
                                 Layout.preferredWidth: 14
                                 Layout.preferredHeight: 14
-                                source: Theme.iconsPath + "recent.svg"
+                                source: Theme.tintedIcon("recent.svg", Theme.muted)
                                 sourceSize: Qt.size(14, 14)
-                                layer.enabled: true
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: Theme.muted
-                                }
                             }
 
                             SlidingLabel {
@@ -663,13 +695,8 @@ Item {
                             Image {
                                 Layout.preferredWidth: 12
                                 Layout.preferredHeight: 12
-                                source: Theme.iconsPath + "chevron-down.svg"
+                                source: Theme.tintedIcon("chevron-down.svg", Theme.muted)
                                 sourceSize: Qt.size(12, 12)
-                                layer.enabled: true
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: Theme.muted
-                                }
                             }
                         }
 
@@ -716,13 +743,8 @@ Item {
                             anchors.centerIn: parent
                             width: 15
                             height: 15
-                            source: Theme.iconsPath + "delete.svg"
+                            source: Theme.tintedIcon("delete.svg", trashMa.containsMouse ? Theme.text : Theme.muted)
                             sourceSize: Qt.size(15, 15)
-                            layer.enabled: true
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: trashMa.containsMouse ? Theme.text : Theme.muted
-                            }
                         }
 
                         MouseArea {
@@ -768,18 +790,8 @@ Item {
                             anchors.centerIn: parent
                             width: 16
                             height: 16
-                            source: Theme.iconsPath + "settings.svg"
+                            source: Theme.tintedIcon("settings.svg", settingsMa.containsMouse ? Theme.text : Theme.muted)
                             sourceSize: Qt.size(16, 16)
-                            layer.enabled: true
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: settingsMa.containsMouse ? Theme.text : Theme.muted
-
-                                Behavior on colorizationColor {
-                                    enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
-                                    ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
-                                }
-                            }
                         }
 
                         MouseArea {
@@ -837,19 +849,10 @@ Item {
                             Image {
                                 Layout.preferredWidth: 16
                                 Layout.preferredHeight: 16
-                                source: Theme.iconsPath + "search.svg"
+                                source: Theme.tintedIcon("search.svg", searchInput.activeFocus ? Theme.accent : Theme.muted)
                                 sourceSize: Qt.size(16, 16)
                                 smooth: true
                                 mipmap: true
-                                layer.enabled: true
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: searchInput.activeFocus ? Theme.accent : Theme.muted
-                                    Behavior on colorizationColor {
-                                        enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
-                                        ColorAnimation { duration: 150 }
-                                    }
-                                }
                             }
 
                             Item {
@@ -964,15 +967,10 @@ Item {
                                 Image {
                                     anchors.centerIn: parent
                                     width: 14; height: 14
-                                    source: Theme.iconsPath + "close.svg"
+                                    source: Theme.tintedIcon("close.svg", clearHov.hovered ? Theme.text : Theme.muted)
                                     sourceSize: Qt.size(14, 14)
                                     smooth: true
                                     mipmap: true
-                                    layer.enabled: true
-                                    layer.effect: MultiEffect {
-                                        colorization: 1.0
-                                        colorizationColor: clearHov.hovered ? Theme.text : Theme.muted
-                                    }
                                 }
 
                                 MouseArea {
@@ -1093,13 +1091,8 @@ Item {
                                     Image {
                                         width: 11; height: 11
                                         anchors.verticalCenter: parent.verticalCenter
-                                        source: Theme.iconsPath + "folder.svg"
+                                        source: Theme.tintedIcon("folder.svg", isSelected ? Theme.textOn(Theme.accent) : Theme.muted)
                                         sourceSize: Qt.size(11, 11)
-                                        layer.enabled: true
-                                        layer.effect: MultiEffect {
-                                            colorization: 1.0
-                                            colorizationColor: isSelected ? Theme.textOn(Theme.accent) : Theme.muted
-                                        }
                                     }
                                     Text {
                                         anchors.verticalCenter: parent.verticalCenter
@@ -1253,13 +1246,8 @@ Item {
                         Image {
                             Layout.alignment: Qt.AlignHCenter
                             width: 32; height: 32
-                            source: Theme.iconsPath + "refresh.svg"
+                            source: Theme.tintedIcon("refresh.svg", Theme.accent)
                             sourceSize: Qt.size(32, 32)
-                            layer.enabled: true
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: Theme.accent
-                            }
                         }
 
                         Text {
@@ -1281,13 +1269,8 @@ Item {
                         Image {
                             Layout.alignment: Qt.AlignHCenter
                             width: 48; height: 48
-                            source: Theme.iconsPath + "sticky-note-2.svg"
+                            source: Theme.tintedIcon("sticky-note-2.svg", Theme.muted)
                             sourceSize: Qt.size(48, 48)
-                            layer.enabled: true
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: Theme.muted
-                            }
                         }
 
                         Text {
@@ -1393,13 +1376,8 @@ Item {
                                     width: 14
                                     height: 14
                                     anchors.verticalCenter: parent.verticalCenter
-                                    source: Theme.iconsPath + "push-pin.svg"
+                                    source: Theme.tintedIcon("push-pin.svg", Theme.accent)
                                     sourceSize: Qt.size(14, 14)
-                                    layer.enabled: true
-                                    layer.effect: MultiEffect {
-                                        colorization: 1.0
-                                        colorizationColor: Theme.accent
-                                    }
                                 }
 
                                 Text {
@@ -1657,56 +1635,151 @@ Item {
                 NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
             }
 
-            // ── Instancia única de NoteCard para continuidad 1:1 en el morfismo ──
-            NoteCard {
-                id: cardContentClone
+            // ── Instancia bajo demanda de NoteCard para continuidad 1:1 en el morfismo ──
+            Loader {
+                id: cardCloneLoader
                 anchors.fill: parent
-                visible: opacity > 0.0 && root.isCardMorph
-                opacity: morphContainer.isExpanded ? 0.0 : 1.0
-                noteData: NotesService.activeNote || NotesService.getNote(root.activeMorphSlug) || root.morphingNoteData
-                isMorphing: false
-                enabled: false
+                active: morphContainer.isVisible && root.isCardMorph
+                sourceComponent: NoteCard {
+                    id: cardContentClone
+                    anchors.fill: parent
+                    visible: opacity > 0.0 && root.isCardMorph
+                    opacity: morphContainer.isExpanded ? 0.0 : 1.0
+                    noteData: NotesService.activeNote || NotesService.getNote(root.activeMorphSlug) || root.morphingNoteData
+                    isMorphing: false
+                    enabled: false
 
-                Behavior on opacity {
-                    enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
-                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                    Behavior on opacity {
+                        enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
+                        NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                    }
                 }
             }
 
-            NoteEditorModal {
-                id: editorModal
+            Loader {
+                id: editorLoader
                 anchors.fill: parent
-                windowControlsWidth: root.windowControlsWidth
-                windowControlsOnLeft: root.windowControlsOnLeft
-                isExpanded: morphContainer.isExpanded
-                noteData: NotesService.activeNote
-                isSettingsOpen: root.isSettingsOpen
-                opacity: morphContainer.isExpanded ? 1.0 : 0.0
-                visible: opacity > 0.0
-
-                Behavior on opacity {
-                    enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
-                    NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                active: false
+                onLoaded: {
+                    if (!item) return;
+                    if (item.remoteLocked !== editorModal.remoteLocked) item.remoteLocked = editorModal.remoteLocked;
+                    if (item.forceReadOnly !== editorModal.forceReadOnly) item.forceReadOnly = editorModal.forceReadOnly;
+                    if (item.morphReady !== editorModal.morphReady) item.morphReady = editorModal.morphReady;
                 }
+                sourceComponent: NoteEditorModal {
+                    anchors.fill: parent
+                    windowControlsWidth: root.windowControlsWidth
+                    windowControlsOnLeft: root.windowControlsOnLeft
+                    isExpanded: morphContainer.isExpanded
+                    noteData: NotesService.activeNote
+                    isSettingsOpen: root.isSettingsOpen
+                    opacity: morphContainer.isExpanded ? 1.0 : 0.0
+                    visible: opacity > 0.0
 
-                onCloseRequested: root.closeNoteWithMorph()
-                onQuitAppRequested: root.quitAppRequested()
-                onNoteKeyChanged: (oldKey, newKey) => {
-                    root.activeMorphSlug = newKey;
-                }
-                onSaveRequested: (data, cb) => NotesService.saveNote(data, cb)
-                onDeleteRequested: (slug) => {
-                    // slug ya es clave (slug+ext) desde F6
-                    var note = NotesService.getNote(slug) || NotesService.activeNote;
-                    if (NotesService.isUntouchedDraft && NotesService.isUntouchedDraft(slug)) {
-                        NotesService.queueDelete(slug, note);
-                        root.closeNoteWithMorph();
-                        return;
+                    Behavior on opacity {
+                        enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
+                        NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
                     }
-                    NotesService.markPendingDelete(slug, false);
-                    root.closeNoteForDelete();
+
+                    onCloseRequested: root.closeNoteWithMorph()
+                    onQuitAppRequested: root.quitAppRequested()
+                    onNoteKeyChanged: (oldKey, newKey) => {
+                        root.activeMorphSlug = newKey;
+                    }
+                    onSaveRequested: (data, cb) => NotesService.saveNote(data, cb)
+                    onDeleteRequested: (slug) => {
+                        // slug ya es clave (slug+ext) desde F6
+                        var note = NotesService.getNote(slug) || NotesService.activeNote;
+                        if (NotesService.isUntouchedDraft && NotesService.isUntouchedDraft(slug)) {
+                            NotesService.queueDelete(slug, note);
+                            root.closeNoteWithMorph();
+                            return;
+                        }
+                        NotesService.markPendingDelete(slug, false);
+                        root.closeNoteForDelete();
+                    }
+                    onPasteImageRequested: (slug, cb) => NotesService.pasteImage(slug, cb)
                 }
-                onPasteImageRequested: (slug, cb) => NotesService.pasteImage(slug, cb)
+            }
+        }
+
+        QtObject {
+            id: editorModal
+            readonly property bool visible: editorLoader.item ? editorLoader.item.visible : false
+            readonly property bool isPreviewMode: editorLoader.item ? editorLoader.item.isPreviewMode : false
+            readonly property bool isManualSaveOnly: editorLoader.item ? editorLoader.item.isManualSaveOnly : false
+            readonly property bool _discardUnsavedOnClose: editorLoader.item ? editorLoader.item._discardUnsavedOnClose : false
+            readonly property string loadedSlug: editorLoader.item ? editorLoader.item.loadedSlug : ""
+            readonly property var noteData: editorLoader.item ? editorLoader.item.noteData : null
+            readonly property var blockEditor: editorLoader.item ? editorLoader.item.blockEditor : null
+
+            property bool remoteLocked: false
+            onRemoteLockedChanged: {
+                if (editorLoader.item && editorLoader.item.remoteLocked !== remoteLocked) {
+                    editorLoader.item.remoteLocked = remoteLocked;
+                }
+            }
+            property bool forceReadOnly: false
+            onForceReadOnlyChanged: {
+                if (editorLoader.item && editorLoader.item.forceReadOnly !== forceReadOnly) {
+                    editorLoader.item.forceReadOnly = forceReadOnly;
+                }
+            }
+            property bool morphReady: true
+            onMorphReadyChanged: {
+                if (editorLoader.item && editorLoader.item.morphReady !== morphReady) {
+                    editorLoader.item.morphReady = morphReady;
+                }
+            }
+
+            function ensureLoaded() {
+                memoryTrimTimer.stop();
+                if (!editorLoader.active) {
+                    editorLoader.active = true;
+                }
+            }
+            function unload() {
+                if (editorLoader.item) {
+                    editorLoader.item.clearClosedNote();
+                }
+                editorLoader.active = false;
+                if (remoteLocked !== false) remoteLocked = false;
+                if (forceReadOnly !== false) forceReadOnly = false;
+                if (morphReady !== true) morphReady = true;
+            }
+            function hasUnsavedChanges() {
+                return editorLoader.item ? editorLoader.item.hasUnsavedChanges() : false;
+            }
+            function promptUnsavedChanges(quitAfter) {
+                if (editorLoader.item) editorLoader.item.promptUnsavedChanges(quitAfter);
+            }
+            function requestClose() {
+                if (editorLoader.item) editorLoader.item.requestClose();
+            }
+            function performSave(cb, sync) {
+                if (editorLoader.item) editorLoader.item.performSave(cb, sync);
+            }
+            function clearClosedNote() {
+                if (editorLoader.item) editorLoader.item.clearClosedNote();
+            }
+        }
+
+        Connections {
+            target: editorLoader.item
+            function onRemoteLockedChanged() {
+                if (editorLoader.item && editorModal.remoteLocked !== editorLoader.item.remoteLocked) {
+                    editorModal.remoteLocked = editorLoader.item.remoteLocked;
+                }
+            }
+            function onForceReadOnlyChanged() {
+                if (editorLoader.item && editorModal.forceReadOnly !== editorLoader.item.forceReadOnly) {
+                    editorModal.forceReadOnly = editorLoader.item.forceReadOnly;
+                }
+            }
+            function onMorphReadyChanged() {
+                if (editorLoader.item && editorModal.morphReady !== editorLoader.item.morphReady) {
+                    editorModal.morphReady = editorLoader.item.morphReady;
+                }
             }
         }
 
@@ -1915,13 +1988,8 @@ Item {
                     Image {
                         anchors.centerIn: parent
                         width: 12; height: 12
-                        source: Theme.iconsPath + "x.svg"
+                        source: Theme.tintedIcon("x.svg", Theme.muted)
                         sourceSize: Qt.size(12, 12)
-                        layer.enabled: true
-                        layer.effect: MultiEffect {
-                            colorization: 1.0
-                            colorizationColor: Theme.muted
-                        }
                     }
                     MouseArea {
                         id: batchClearMa
@@ -1962,7 +2030,7 @@ Item {
                 NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
             }
 
-            layer.enabled: true
+            layer.enabled: visible && opacity > 0.005 && !GamemodeService.gamemodeActive
             layer.effect: MultiEffect {
                 shadowEnabled: true
                 shadowColor: "#80000000"
@@ -1991,13 +2059,8 @@ Item {
                 Image {
                     width: 18
                     height: 18
-                    source: Theme.iconsPath + "delete.svg"
+                    source: Theme.tintedIcon("delete.svg", Theme.danger)
                     sourceSize: Qt.size(18, 18)
-                    layer.enabled: true
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: Theme.danger
-                    }
                 }
 
                 Text {
@@ -2028,13 +2091,8 @@ Item {
                         Image {
                             width: 14
                             height: 14
-                            source: Theme.iconsPath + "undo.svg"
+                            source: Theme.tintedIcon("undo.svg", Theme.accent)
                             sourceSize: Qt.size(14, 14)
-                            layer.enabled: true
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: Theme.accent
-                            }
                         }
 
                         Text {
@@ -2082,11 +2140,35 @@ Item {
     }
     }
 
-    TrashModal {
-        id: trashModal
+    Loader {
+        id: trashLoader
         anchors.fill: parent
         z: 9999
-        backgroundSourceItem: surfaceLayer
+        active: false
+        sourceComponent: TrashModal {
+            anchors.fill: parent
+            backgroundSourceItem: surfaceLayer
+            onClosed: Qt.callLater(() => {
+                if (typeof trashLoader !== "undefined" && trashLoader.item && !trashLoader.item.isOpen && !trashLoader.item.isClosing) {
+                    trashLoader.active = false;
+                    root._releaseIdleMemory();
+                }
+            })
+        }
+    }
+
+    QtObject {
+        id: trashModal
+        readonly property bool isOpen: trashLoader.item ? trashLoader.item.isOpen : false
+        readonly property bool isClosing: trashLoader.item ? trashLoader.item.isClosing : false
+        function open(originRect) {
+            memoryTrimTimer.stop();
+            if (!trashLoader.active) trashLoader.active = true;
+            if (trashLoader.item) trashLoader.item.open(originRect);
+        }
+        function close() {
+            if (trashLoader.item) trashLoader.item.close();
+        }
     }
 
     // ── Drop de archivos .md a nivel ventana ─────────────────────────
@@ -2207,7 +2289,7 @@ Item {
             SpringAnimation { spring: 3.8; damping: 0.32; mass: 0.75; epsilon: 0.25 }
         }
 
-        layer.enabled: true
+        layer.enabled: visible && opacity > 0.005 && !GamemodeService.gamemodeActive
         layer.effect: MultiEffect {
             shadowEnabled: true
             shadowColor: "#80000000"
@@ -2236,15 +2318,10 @@ Item {
             Image {
                 Layout.alignment: Qt.AlignHCenter
                 width: 28; height: 28
-                source: Theme.iconsPath + "download.svg"
+                source: Theme.tintedIcon("download.svg", Theme.accent)
                 sourceSize: Qt.size(28, 28)
                 smooth: true
                 mipmap: true
-                layer.enabled: true
-                layer.effect: MultiEffect {
-                    colorization: 1.0
-                    colorizationColor: Theme.accent
-                }
             }
 
             Text {
@@ -2292,14 +2369,9 @@ Item {
                 spacing: 10
                 Image {
                     width: 26; height: 26
-                    source: Theme.iconsPath + "download.svg"
+                    source: Theme.tintedIcon("download.svg", Theme.accent)
                     sourceSize: Qt.size(26, 26)
                     smooth: true
-                    layer.enabled: true
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: Theme.accent
-                    }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -2471,10 +2543,8 @@ Item {
                 spacing: 10
                 Image {
                     width: 24; height: 24
-                    source: Theme.iconsPath + "download.svg"
+                    source: Theme.tintedIcon("download.svg", Theme.accent)
                     sourceSize: Qt.size(24, 24)
-                    layer.enabled: true
-                    layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.accent }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -2543,10 +2613,8 @@ Item {
                 spacing: 10
                 Image {
                     width: 24; height: 24
-                    source: Theme.iconsPath + "alert.svg"
+                    source: Theme.tintedIcon("alert.svg", Theme.warning)
                     sourceSize: Qt.size(24, 24)
-                    layer.enabled: true
-                    layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.warning }
                 }
                 Text {
                     Layout.fillWidth: true
@@ -2665,10 +2733,8 @@ Item {
                 spacing: 10
                 Image {
                     width: 24; height: 24
-                    source: Theme.iconsPath + "download.svg"
+                    source: Theme.tintedIcon("download.svg", Theme.accent)
                     sourceSize: Qt.size(24, 24)
-                    layer.enabled: true
-                    layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.accent }
                 }
                 Text {
                     Layout.fillWidth: true
@@ -2744,7 +2810,7 @@ Item {
             NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
         }
 
-        layer.enabled: true
+        layer.enabled: visible && opacity > 0.005 && !GamemodeService.gamemodeActive
         layer.effect: MultiEffect {
             shadowEnabled: true
             shadowColor: "#80000000"
@@ -2767,10 +2833,8 @@ Item {
                 spacing: 10
                 Image {
                     width: 24; height: 24
-                    source: Theme.iconsPath + "alert.svg"
+                    source: Theme.tintedIcon("alert.svg", Theme.accent)
                     sourceSize: Qt.size(24, 24)
-                    layer.enabled: true
-                    layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.accent }
                 }
                 Text {
                     Layout.fillWidth: true
@@ -2980,23 +3044,46 @@ Item {
         }
     }
 
-    WebClipModal {
-        id: webClipModal
+    Loader {
+        id: webClipLoader
         anchors.fill: parent
-        onNoteClipped: (res) => {
-            if (!res || !res.slug) return;
-            var origin = fab.mapToItem(clippingRoot, 0, 0, fab.width, fab.height);
-            var note = NotesService.getNote(res.slug) || {
-                slug: res.slug,
-                key: res.slug + ".md",
-                title: res.title || res.slug,
-                filePath: res.path,
-                fullPath: res.path,
-                tags: ["web"],
-                body: ""
-            };
-            root.openNoteWithMorph(note, origin);
-            importToast.showText(I18n.t("notes.toast.clipped_success", "Artículo web guardado en notas"));
+        active: false
+        sourceComponent: WebClipModal {
+            anchors.fill: parent
+            onNoteClipped: (res) => {
+                if (!res || !res.slug) return;
+                var origin = fab.mapToItem(clippingRoot, 0, 0, fab.width, fab.height);
+                var note = NotesService.getNote(res.slug) || {
+                    slug: res.slug,
+                    key: res.slug + ".md",
+                    title: res.title || res.slug,
+                    filePath: res.path,
+                    fullPath: res.path,
+                    tags: ["web"],
+                    body: ""
+                };
+                root.openNoteWithMorph(note, origin);
+                importToast.showText(I18n.t("notes.toast.clipped_success", "Artículo web guardado en notas"));
+            }
+            onClosed: Qt.callLater(() => {
+                if (typeof webClipLoader !== "undefined" && webClipLoader.item && !webClipLoader.item.isOpen) {
+                    webClipLoader.active = false;
+                    root._releaseIdleMemory();
+                }
+            })
+        }
+    }
+
+    QtObject {
+        id: webClipModal
+        readonly property bool isOpen: webClipLoader.item ? webClipLoader.item.isOpen : false
+        function open(initialUrl) {
+            memoryTrimTimer.stop();
+            if (!webClipLoader.active) webClipLoader.active = true;
+            if (webClipLoader.item) webClipLoader.item.open(initialUrl);
+        }
+        function close() {
+            if (webClipLoader.item) webClipLoader.item.close();
         }
     }
 
@@ -3016,6 +3103,7 @@ Item {
         if (!noteData) return;
         root.commitUndoToast();
         if (NotesService.debug) console.log("[NotesContent - morph] Abriendo nota con morfismo:", noteData.slug || noteData.title);
+        editorModal.ensureLoaded();
 
         var isRemoteLocked = (typeof Sys !== "undefined" && typeof Sys.isNoteBeingEditedElsewhere === "function" && noteData.filePath) 
             ? Sys.isNoteBeingEditedElsewhere(noteData.filePath) : false;
@@ -3087,6 +3175,7 @@ Item {
     function createNoteWithMorph(type, origin, initialTitle, initialBody) {
         root.commitUndoToast();
         if (NotesService.debug) console.log("[NotesContent - morph] Creando nota con morfismo tipo:", type);
+        editorModal.ensureLoaded();
         var orig = origin || {
             x: fab.x,
             y: fab.y,
@@ -3213,6 +3302,7 @@ Item {
     function openNoteImmediate(noteData) {
         if (!noteData) return;
         root.commitUndoToast();
+        editorModal.ensureLoaded();
 
         var isRemoteLocked = (typeof Sys !== "undefined" && typeof Sys.isNoteBeingEditedElsewhere === "function" && noteData.filePath) 
             ? Sys.isNoteBeingEditedElsewhere(noteData.filePath) : false;
@@ -3537,9 +3627,11 @@ Item {
             root.activeMorphSlug = "";
             root.morphingNoteData = null;
             root.isCardMorph = false;
-            editorModal.clearClosedNote();
+            var wasExternal = root.launchedForExternal || (editorModal.noteData && editorModal.noteData.isExternal);
+            editorModal.unload();
             NotesService.closeNote();
-            var shouldCloseApp = (NotesConfig.previewCloseAction !== "home") && (root.launchedForExternal || (editorModal.noteData && editorModal.noteData.isExternal));
+            root._releaseIdleMemory();
+            var shouldCloseApp = (NotesConfig.previewCloseAction !== "home") && wasExternal;
             if (shouldCloseApp) {
                 root.closeRequested();
             } else {
@@ -3581,8 +3673,11 @@ Item {
             root.morphingNoteData = null;
             root.isCardMorph = false;
             NotesService._rebuildPending = false;
+            var delNoteObj = NotesService.getNote(curKey) || NotesService.activeNote;
+            editorModal.unload();
             NotesService.closeNote();
-            root.showUndoToast(curKey, NotesService.getNote(curKey) || NotesService.activeNote);
+            root._releaseIdleMemory();
+            root.showUndoToast(curKey, delNoteObj);
             return;
         }
 
@@ -3808,8 +3903,9 @@ Item {
             root.activeMorphSlug = "";
             root.morphingNoteData = null;
             root.isCardMorph = false;
-            editorModal.clearClosedNote();
+            editorModal.unload();
             NotesService.closeNote();
+            root._releaseIdleMemory();
             if (root.launchedForExternal && (NotesConfig.previewCloseAction !== "home")) {
                 root.closeRequested();
             } else {
@@ -3855,7 +3951,9 @@ Item {
             root.morphingNoteData = null;
             root.isCardMorph = false;
             NotesService._rebuildPending = false;
+            editorModal.unload();
             NotesService.closeNote();
+            root._releaseIdleMemory();
             root.showUndoToast(root._delKey, root._delNote);
             root._delKey = "";
             root._delNote = null;
@@ -3884,8 +3982,9 @@ Item {
             root.morphingNoteData = null;
             root.isCardMorph = false;
             var wasExternal = root.launchedForExternal || (editorModal.noteData && editorModal.noteData.isExternal);
-            editorModal.clearClosedNote();
+            editorModal.unload();
             NotesService.closeNote();
+            root._releaseIdleMemory();
             var shouldCloseApp = (NotesConfig.previewCloseAction !== "home") && wasExternal;
             if (shouldCloseApp) {
                 root.closeRequested();

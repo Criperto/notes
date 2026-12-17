@@ -3,7 +3,6 @@ import "."
 import Notas
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Effects
 
 ClippingRectangle {
     id: root
@@ -188,15 +187,10 @@ ClippingRectangle {
                 Image {
                     Layout.preferredWidth: 22
                     Layout.preferredHeight: 22
-                    source: Theme.iconsPath + "upload-file.svg"
+                    source: Theme.tintedIcon("upload-file.svg", root.contentColor)
                     sourceSize: Qt.size(22, 22)
                     smooth: true
                     mipmap: true
-                    layer.enabled: true
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: root.contentColor
-                    }
                 }
 
                 FabOptionText {
@@ -240,15 +234,10 @@ ClippingRectangle {
                 Image {
                     Layout.preferredWidth: 22
                     Layout.preferredHeight: 22
-                    source: Theme.iconsPath + "content-paste.svg"
+                    source: Theme.tintedIcon("content-paste.svg", root.contentColor)
                     sourceSize: Qt.size(22, 22)
                     smooth: true
                     mipmap: true
-                    layer.enabled: true
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: root.contentColor
-                    }
                 }
 
                 FabOptionText {
@@ -292,15 +281,10 @@ ClippingRectangle {
                 Image {
                     Layout.preferredWidth: 22
                     Layout.preferredHeight: 22
-                    source: Theme.iconsPath + "web-clip.svg"
+                    source: Theme.tintedIcon("web-clip.svg", root.contentColor)
                     sourceSize: Qt.size(22, 22)
                     smooth: true
                     mipmap: true
-                    layer.enabled: true
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: root.contentColor
-                    }
                 }
 
                 FabOptionText {
@@ -344,15 +328,10 @@ ClippingRectangle {
                 Image {
                     Layout.preferredWidth: 22
                     Layout.preferredHeight: 22
-                    source: Theme.iconsPath + "edit-note.svg"
+                    source: Theme.tintedIcon("edit-note.svg", root.contentColor)
                     sourceSize: Qt.size(22, 22)
                     smooth: true
                     mipmap: true
-                    layer.enabled: true
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: root.contentColor
-                    }
                 }
 
                 FabOptionText {
@@ -388,16 +367,10 @@ ClippingRectangle {
             anchors.centerIn: parent
             width: 24
             height: 24
-            source: Theme.iconsPath + "add.svg"
+            source: Theme.tintedIcon("add.svg", root.contentColor)
             sourceSize: Qt.size(24, 24)
             smooth: true
             mipmap: true
-
-            layer.enabled: true
-            layer.effect: MultiEffect {
-                colorization: 1.0
-                colorizationColor: root.contentColor
-            }
 
             // Gira a 45 grados ÚNICAMENTE cuando está expandido
             rotation: root.expanded ? 45 : 0

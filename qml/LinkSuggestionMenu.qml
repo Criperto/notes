@@ -353,16 +353,8 @@ Item {
                                         anchors.centerIn: parent
                                         width: 18
                                         height: 18
-                                        source: Theme.iconsPath + "edit-note.svg"
+                                        source: Theme.tintedIcon("edit-note.svg", itemDelegate.isHighlighted ? Theme.accent : Theme.text)
                                         sourceSize: Qt.size(18, 18)
-                                    }
-
-                                    MultiEffect {
-                                        anchors.fill: noteIcon
-                                        source: noteIcon
-                                        colorization: 1.0
-                                        colorizationColor: itemDelegate.isHighlighted ? Theme.accent : Theme.text
-                                        visible: noteIcon.visible && noteIcon.status === Image.Ready
                                     }
 
                                     // Icono '+' para crear nueva nota

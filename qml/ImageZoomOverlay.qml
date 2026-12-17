@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Window
-import QtQuick.Effects
 import Notas
 import "."
 
@@ -410,17 +409,8 @@ Item {
             anchors.centerIn: parent
             width: 34
             height: 34
-            source: Theme.iconsPath + "x.svg"
+            source: Theme.tintedIcon("x.svg", closeMa.containsMouse ? Theme.color1 : "#ffffff")
             sourceSize: Qt.size(34, 34)
-            layer.enabled: closeBtn.visible
-            layer.effect: MultiEffect {
-                colorization: 1.0
-                colorizationColor: closeMa.containsMouse ? Theme.color1 : "#ffffff"
-                Behavior on colorizationColor {
-                    enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
-                    ColorAnimation { duration: 150 }
-                }
-            }
         }
 
         MouseArea {
@@ -487,13 +477,8 @@ Item {
                     anchors.centerIn: parent
                     width: 18
                     height: 18
-                    source: Theme.iconsPath + "remove.svg"
+                    source: Theme.tintedIcon("remove.svg", (zoomOutBtn.canStepOut && zoomOutMa.containsMouse) ? Theme.color1 : Theme.text)
                     sourceSize: Qt.size(18, 18)
-                    layer.enabled: zoomControlPill.visible
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: (zoomOutBtn.canStepOut && zoomOutMa.containsMouse) ? Theme.color1 : Theme.text
-                    }
                 }
 
                 MouseArea {
@@ -564,13 +549,8 @@ Item {
                     anchors.centerIn: parent
                     width: 18
                     height: 18
-                    source: Theme.iconsPath + "add.svg"
+                    source: Theme.tintedIcon("add.svg", (zoomInBtn.canStepIn && zoomInMa.containsMouse) ? Theme.color1 : Theme.text)
                     sourceSize: Qt.size(18, 18)
-                    layer.enabled: zoomControlPill.visible
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: (zoomInBtn.canStepIn && zoomInMa.containsMouse) ? Theme.color1 : Theme.text
-                    }
                 }
 
                 MouseArea {

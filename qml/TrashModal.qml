@@ -361,13 +361,8 @@ Item {
                 anchors.centerIn: parent
                 width: 15
                 height: 15
-                source: Theme.iconsPath + "delete.svg"
+                source: Theme.tintedIcon("delete.svg", Theme.muted)
                 sourceSize: Qt.size(15, 15)
-                layer.enabled: true
-                layer.effect: MultiEffect {
-                    colorization: 1.0
-                    colorizationColor: Theme.muted
-                }
             }
         }
 
@@ -395,13 +390,8 @@ Item {
                 Image {
                     Layout.preferredWidth: 18
                     Layout.preferredHeight: 18
-                    source: Theme.iconsPath + "delete.svg"
+                    source: Theme.tintedIcon("delete.svg", Theme.accent)
                     sourceSize: Qt.size(18, 18)
-                    layer.enabled: true
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: Theme.accent
-                    }
                 }
 
                 Text {
@@ -454,13 +444,8 @@ Item {
                     Image {
                         anchors.centerIn: parent
                         width: 14; height: 14
-                        source: Theme.iconsPath + "x.svg"
+                        source: Theme.tintedIcon("x.svg", closeMa.containsMouse ? Theme.text : Theme.muted)
                         sourceSize: Qt.size(14, 14)
-                        layer.enabled: true
-                        layer.effect: MultiEffect {
-                            colorization: 1.0
-                            colorizationColor: closeMa.containsMouse ? Theme.text : Theme.muted
-                        }
                     }
 
                     MouseArea {
@@ -530,13 +515,8 @@ Item {
                             Image {
                                 Layout.preferredWidth: 16
                                 Layout.preferredHeight: 16
-                                source: Theme.iconsPath + (entryRow.modelData.isDir ? "folder.svg" : "sticky-note-2.svg")
+                                source: Theme.tintedIcon(entryRow.modelData.isDir ? "folder.svg" : "sticky-note-2.svg", Theme.muted)
                                 sourceSize: Qt.size(16, 16)
-                                layer.enabled: true
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: Theme.muted
-                                }
                             }
 
                             ColumnLayout {

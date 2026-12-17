@@ -10,6 +10,7 @@ mod clipper_cli;
 pub mod instance_hub;
 pub mod diff_core;
 pub mod lang_detect;
+pub mod i18n;
 
 use clap::Parser;
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
@@ -17,6 +18,7 @@ use std::path::Path;
 
 extern "C" {
     fn notas_init_qt();
+    fn notas_configure_engine(engine_ptr: *mut std::ffi::c_void);
 }
 
 #[derive(Parser, Debug)]
@@ -415,6 +417,7 @@ fn main() {
     }
 
     std::env::set_var("NOTAS_APP_VERSION", env!("CARGO_PKG_VERSION"));
+    std::env::set_var("NOTAS_MANIFEST_DIR", env!("CARGO_MANIFEST_DIR"));
     std::env::set_var("NOTAS_INITIAL_ACTION", &action);
     std::env::set_var("NOTAS_INITIAL_TARGET", &target);
 
@@ -425,7 +428,11 @@ fn main() {
     let mut app = QGuiApplication::new();
     let mut engine = QQmlApplicationEngine::new();
 
-    if let Some(engine) = engine.as_mut() {
+    if let Some(mut engine) = engine.as_mut() {
+        unsafe {
+            let ptr = std::pin::Pin::get_unchecked_mut(engine.as_mut()) as *mut cxx_qt_lib::QQmlApplicationEngine as *mut std::ffi::c_void;
+            notas_configure_engine(ptr);
+        }
         let manifest_dir = env!("CARGO_MANIFEST_DIR");
         let dev_mode = std::env::var("NOTAS_DEV").unwrap_or_default() == "1";
         let custom_qml = std::env::var("NOTAS_QML_ENTRY").unwrap_or_default();

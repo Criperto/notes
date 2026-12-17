@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Effects
 import QtQuick.Controls
 import Notas
 import "Inline.js" as Inline
@@ -277,13 +276,11 @@ Rectangle {
 
                 Image {
                     Layout.preferredWidth: 12; Layout.preferredHeight: 12
-                    source: Theme.iconsPath + (root.copiedRecently ? "check.svg" : "content-copy.svg")
+                    source: Theme.tintedIcon(
+                        root.copiedRecently ? "check.svg" : "content-copy.svg",
+                        root.copiedRecently ? Theme.success : Theme.muted
+                    )
                     sourceSize: Qt.size(12, 12)
-                    layer.enabled: true
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: root.copiedRecently ? Theme.success : Theme.muted
-                    }
                 }
 
                 Text {

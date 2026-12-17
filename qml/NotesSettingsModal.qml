@@ -466,13 +466,8 @@ Item {
             visible: parent.iconName !== ""
             width: 14
             height: 14
-            source: parent.iconName !== "" ? (Theme.iconsPath + parent.iconName) : ""
+            source: parent.iconName !== "" ? Theme.tintedIcon(parent.iconName, Theme.muted) : ""
             sourceSize: Qt.size(14, 14)
-            layer.enabled: visible && !GamemodeService.gamemodeActive
-            layer.effect: MultiEffect {
-                colorization: 1.0
-                colorizationColor: Theme.muted
-            }
         }
 
         Text {
@@ -654,17 +649,8 @@ Item {
                         Image {
                             width: 15
                             height: 15
-                            source: segmentBtn.hasIcon ? (Theme.iconsPath + segmentBtn.modelData.icon) : ""
+                            source: segmentBtn.hasIcon ? Theme.tintedIcon(segmentBtn.modelData.icon, segmentBtn.isSelected ? Theme.accent : Theme.muted) : ""
                             sourceSize: Qt.size(15, 15)
-                            layer.enabled: parent.visible && !GamemodeService.gamemodeActive
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: segmentBtn.isSelected ? Theme.accent : Theme.muted
-                                Behavior on colorizationColor {
-                                    enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
-                                    ColorAnimation { duration: 120 }
-                                }
-                            }
                         }
 
                         Text {
@@ -1212,13 +1198,8 @@ Item {
                 anchors.centerIn: parent
                 width: 16
                 height: 16
-                source: Theme.iconsPath + "settings.svg"
+                source: Theme.tintedIcon("settings.svg", Theme.muted)
                 sourceSize: Qt.size(16, 16)
-                layer.enabled: true
-                layer.effect: MultiEffect {
-                    colorization: 1.0
-                    colorizationColor: Theme.muted
-                }
             }
         }
 
@@ -1264,13 +1245,8 @@ Item {
                         anchors.centerIn: parent
                         width: 16
                         height: 16
-                        source: Theme.iconsPath + "close.svg"
+                        source: Theme.tintedIcon("close.svg", closeArea.containsMouse ? Theme.text : Theme.muted)
                         sourceSize: Qt.size(16, 16)
-                        layer.enabled: !GamemodeService.gamemodeActive
-                        layer.effect: MultiEffect {
-                            colorization: 1.0
-                            colorizationColor: closeArea.containsMouse ? Theme.text : Theme.muted
-                        }
                     }
 
                     MouseArea {
@@ -1440,13 +1416,8 @@ Item {
                                                 Image {
                                                     width: 14
                                                     height: 14
-                                                    source: Theme.iconsPath + "folder.svg"
+                                                    source: Theme.tintedIcon("folder.svg", Theme.accent)
                                                     sourceSize: Qt.size(14, 14)
-                                                    layer.enabled: !GamemodeService.gamemodeActive
-                                                    layer.effect: MultiEffect {
-                                                        colorization: 1.0
-                                                        colorizationColor: Theme.accent
-                                                    }
                                                 }
 
                                                 Text {
@@ -1699,10 +1670,8 @@ Item {
                                 Image {
                                     width: 22
                                     height: 22
-                                    source: Theme.iconsPath + "settings.svg"
+                                    source: Theme.tintedIcon("settings.svg", Theme.accent)
                                     sourceSize: Qt.size(22, 22)
-                                    layer.enabled: true
-                                    layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.accent }
                                 }
                                 ColumnLayout {
                                     Layout.fillWidth: true
@@ -2304,14 +2273,9 @@ Item {
                                             anchors.left: parent.left
                                             anchors.leftMargin: 12
                                             anchors.verticalCenter: parent.verticalCenter
-                                            source: Theme.iconsPath + "search.svg"
+                                            source: Theme.tintedIcon("search.svg", Theme.muted)
                                             sourceSize: Qt.size(14, 14)
                                             opacity: 0.6
-                                            layer.enabled: !GamemodeService.gamemodeActive
-                                            layer.effect: MultiEffect {
-                                                colorization: 1.0
-                                                colorizationColor: Theme.muted
-                                            }
                                         }
 
                                         TextInput {
@@ -2430,13 +2394,8 @@ Item {
                                             Image {
                                                 width: 14
                                                 height: 14
-                                                source: Theme.iconsPath + "folder.svg"
+                                                source: Theme.tintedIcon("folder.svg", Theme.accent)
                                                 sourceSize: Qt.size(14, 14)
-                                                layer.enabled: !GamemodeService.gamemodeActive
-                                                layer.effect: MultiEffect {
-                                                    colorization: 1.0
-                                                    colorizationColor: Theme.accent
-                                                }
                                             }
 
                                             Text {
@@ -3257,13 +3216,8 @@ Item {
                                             Image {
                                                 width: 13
                                                 height: 13
-                                                source: Theme.iconsPath + "link.svg"
+                                                source: Theme.tintedIcon("link.svg", Theme.accent)
                                                 sourceSize: Qt.size(13, 13)
-                                                layer.enabled: !GamemodeService.gamemodeActive
-                                                layer.effect: MultiEffect {
-                                                    colorization: 1.0
-                                                    colorizationColor: Theme.accent
-                                                }
                                             }
 
                                             Text {
@@ -3309,13 +3263,8 @@ Item {
                                             Image {
                                                 width: 13
                                                 height: 13
-                                                source: Theme.iconsPath + "code.svg"
+                                                source: Theme.tintedIcon("code.svg", Theme.accent)
                                                 sourceSize: Qt.size(13, 13)
-                                                layer.enabled: !GamemodeService.gamemodeActive
-                                                layer.effect: MultiEffect {
-                                                    colorization: 1.0
-                                                    colorizationColor: Theme.accent
-                                                }
                                             }
 
                                             Text {
@@ -3383,10 +3332,8 @@ Item {
                                     spacing: 8
                                     Image {
                                         width: 15; height: 15
-                                        source: Theme.iconsPath + "image.svg"
+                                        source: Theme.tintedIcon("image.svg", Theme.muted)
                                         sourceSize: Qt.size(15, 15)
-                                        layer.enabled: !GamemodeService.gamemodeActive
-                                        layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.muted }
                                     }
                                     Text {
                                         Layout.fillWidth: true
@@ -3480,13 +3427,8 @@ Item {
                                     Image {
                                         width: 15
                                         height: 15
-                                        source: Theme.iconsPath + "folder.svg"
+                                        source: Theme.tintedIcon("folder.svg", Theme.muted)
                                         sourceSize: Qt.size(15, 15)
-                                        layer.enabled: !GamemodeService.gamemodeActive
-                                        layer.effect: MultiEffect {
-                                            colorization: 1.0
-                                            colorizationColor: Theme.muted
-                                        }
                                     }
                                     Text {
                                         text: I18n.t("config.about.paths_title", "Rutas y Archivos del Sistema")

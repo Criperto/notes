@@ -534,7 +534,7 @@ Window {
         border.color: Qt.hsva(Theme.text.hsvHue < 0 ? 0 : Theme.text.hsvHue, Theme.text.hsvSaturation, Theme.text.hsvValue, 0.12)
         border.width: 1
 
-        layer.enabled: !GamemodeService.gamemodeActive
+        layer.enabled: menuWindow.visible && !GamemodeService.gamemodeActive
         layer.effect: MultiEffect {
             shadowEnabled: true
             shadowColor: "#80000000"
@@ -628,19 +628,15 @@ Window {
                                 visible: extraDelegate.isAction
 
                                 Image {
-                                    source: (itemData && itemData.icon) ? itemData.icon : ""
+                                    readonly property color _extraIconTint: (itemData && itemData.danger)
+                                        ? (Theme.danger || Theme.red)
+                                        : (extraDelegate.isItemActive ? Theme.accent : Theme.text)
+                                    source: (itemData && itemData.icon) ? Theme.tintedIcon(itemData.icon, _extraIconTint) : ""
                                     sourceSize: Qt.size(16, 16)
                                     Layout.preferredWidth: 16
                                     Layout.preferredHeight: 16
                                     fillMode: Image.PreserveAspectFit
                                     visible: !!(itemData && itemData.icon)
-                                    layer.enabled: menuWindow.visible && !GamemodeService.gamemodeActive
-                                    layer.effect: MultiEffect {
-                                        colorization: 1.0
-                                        colorizationColor: (itemData && itemData.danger)
-                                            ? (Theme.danger || Theme.red)
-                                            : (extraDelegate.isItemActive ? Theme.accent : Theme.text)
-                                    }
                                 }
 
                                 Text {
@@ -730,16 +726,11 @@ Window {
                             spacing: 12
 
                             Image {
-                                source: Theme.iconsPath + "undo.svg"
+                                source: Theme.tintedIcon("undo.svg", undoItem.isItemActive ? Theme.accent : Theme.text)
                                 sourceSize: Qt.size(16, 16)
                                 Layout.preferredWidth: 16
                                 Layout.preferredHeight: 16
                                 fillMode: Image.PreserveAspectFit
-                                layer.enabled: menuWindow.visible && !GamemodeService.gamemodeActive
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: undoItem.isItemActive ? Theme.accent : Theme.text
-                                }
                             }
 
                             Item {
@@ -838,16 +829,11 @@ Window {
                             spacing: 12
 
                             Image {
-                                source: Theme.iconsPath + "redo.svg"
+                                source: Theme.tintedIcon("redo.svg", redoItem.isItemActive ? Theme.accent : Theme.text)
                                 sourceSize: Qt.size(16, 16)
                                 Layout.preferredWidth: 16
                                 Layout.preferredHeight: 16
                                 fillMode: Image.PreserveAspectFit
-                                layer.enabled: menuWindow.visible && !GamemodeService.gamemodeActive
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: redoItem.isItemActive ? Theme.accent : Theme.text
-                                }
                             }
 
                             Item {
@@ -958,16 +944,11 @@ Window {
                             spacing: 12
 
                             Image {
-                                source: Theme.iconsPath + "content-cut.svg"
+                                source: Theme.tintedIcon("content-cut.svg", cutItem.isItemActive ? Theme.accent : Theme.text)
                                 sourceSize: Qt.size(16, 16)
                                 Layout.preferredWidth: 16
                                 Layout.preferredHeight: 16
                                 fillMode: Image.PreserveAspectFit
-                                layer.enabled: menuWindow.visible && !GamemodeService.gamemodeActive
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: cutItem.isItemActive ? Theme.accent : Theme.text
-                                }
                             }
 
                             Item {
@@ -1066,16 +1047,11 @@ Window {
                             spacing: 12
 
                             Image {
-                                source: Theme.iconsPath + "content-copy.svg"
+                                source: Theme.tintedIcon("content-copy.svg", copyItem.isItemActive ? Theme.accent : Theme.text)
                                 sourceSize: Qt.size(16, 16)
                                 Layout.preferredWidth: 16
                                 Layout.preferredHeight: 16
                                 fillMode: Image.PreserveAspectFit
-                                layer.enabled: menuWindow.visible && !GamemodeService.gamemodeActive
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: copyItem.isItemActive ? Theme.accent : Theme.text
-                                }
                             }
 
                             Item {
@@ -1174,16 +1150,11 @@ Window {
                             spacing: 12
 
                             Image {
-                                source: Theme.iconsPath + "content-paste.svg"
+                                source: Theme.tintedIcon("content-paste.svg", pasteItem.isItemActive ? Theme.accent : Theme.text)
                                 sourceSize: Qt.size(16, 16)
                                 Layout.preferredWidth: 16
                                 Layout.preferredHeight: 16
                                 fillMode: Image.PreserveAspectFit
-                                layer.enabled: menuWindow.visible && !GamemodeService.gamemodeActive
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: pasteItem.isItemActive ? Theme.accent : Theme.text
-                                }
                             }
 
                             Item {
@@ -1282,16 +1253,14 @@ Window {
                             spacing: 12
 
                             Image {
-                                source: Theme.iconsPath + "delete-red.svg"
+                                source: Theme.tintedIcon(
+                                    "delete-red.svg",
+                                    deleteItem.isItemActive ? (Theme.danger || Theme.red) : Qt.rgba(Theme.danger.r, Theme.danger.g, Theme.danger.b, 0.8)
+                                )
                                 sourceSize: Qt.size(16, 16)
                                 Layout.preferredWidth: 16
                                 Layout.preferredHeight: 16
                                 fillMode: Image.PreserveAspectFit
-                                layer.enabled: menuWindow.visible && !GamemodeService.gamemodeActive
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: deleteItem.isItemActive ? (Theme.danger || Theme.red) : Qt.rgba(Theme.danger.r, Theme.danger.g, Theme.danger.b, 0.8)
-                                }
                             }
 
                             Item {
@@ -1402,16 +1371,11 @@ Window {
                             spacing: 12
 
                             Image {
-                                source: Theme.iconsPath + "select-all.svg"
+                                source: Theme.tintedIcon("select-all.svg", selectAllItem.isItemActive ? Theme.accent : Theme.text)
                                 sourceSize: Qt.size(16, 16)
                                 Layout.preferredWidth: 16
                                 Layout.preferredHeight: 16
                                 fillMode: Image.PreserveAspectFit
-                                layer.enabled: menuWindow.visible && !GamemodeService.gamemodeActive
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: selectAllItem.isItemActive ? Theme.accent : Theme.text
-                                }
                             }
 
                             Item {

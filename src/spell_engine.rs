@@ -1,8 +1,13 @@
 // src/spell_engine.rs — Motor ortográfico integrado basado en Spellbook y diccionarios embebidos
-use std::collections::HashSet;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::ffi::{CStr, CString};
 use std::fs;
 use std::io::{self, BufRead, Write};
+use std::os::raw::c_char;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 /// Diccionarios base embebidos en el binario (cero dependencias externas en tiempo de ejecución)
 pub const EMBEDDED_DICTS: &[(&str, &str, &str)] = &[
@@ -221,6 +226,209 @@ pub fn run_pipe_cli(args: &[String]) {
     }
 }
 
+#[derive(Deserialize)]
+struct LangSpec {
+    code: String,
+    path: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchWordResult {
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sugs_by_lang: Option<HashMap<String, Vec<String>>>,
+}
+
+struct SpellEngineCache {
+    dicts: HashMap<String, spellbook::Dictionary>,
+    personal_path: Option<PathBuf>,
+    personal_mtime: Option<SystemTime>,
+    personal_words: HashSet<String>,
+}
+
+impl Default for SpellEngineCache {
+    fn default() -> Self {
+        Self {
+            dicts: HashMap::new(),
+            personal_path: None,
+            personal_mtime: None,
+            personal_words: HashSet::new(),
+        }
+    }
+}
+
+static SPELL_CACHE: OnceLock<Mutex<SpellEngineCache>> = OnceLock::new();
+
+fn spell_cache() -> &'static Mutex<SpellEngineCache> {
+    SPELL_CACHE.get_or_init(|| Mutex::new(SpellEngineCache::default()))
+}
+
+fn into_c_string_ptr(s: String) -> *mut c_char {
+    match CString::new(s) {
+        Ok(cs) => cs.into_raw(),
+        Err(e) => {
+            let cleaned = String::from_utf8_lossy(&e.into_vec()).replace('\0', "");
+            CString::new(cleaned).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+        }
+    }
+}
+
+fn ensure_personal_words(cache: &mut SpellEngineCache, path_str: &str) {
+    let trimmed = path_str.trim();
+    if trimmed.is_empty() {
+        cache.personal_path = None;
+        cache.personal_mtime = None;
+        cache.personal_words.clear();
+        return;
+    }
+    let p = PathBuf::from(trimmed);
+    let mtime = fs::metadata(&p).and_then(|m| m.modified()).ok();
+    if cache.personal_path.as_ref() == Some(&p) && cache.personal_mtime == mtime {
+        return;
+    }
+    cache.personal_words = load_personal_words(&p);
+    cache.personal_path = Some(p);
+    cache.personal_mtime = mtime;
+}
+
+pub fn check_words_batch_in_process(langs_json: &str, words_json: &str, personal_path: &str) -> String {
+    let specs: Vec<LangSpec> = match serde_json::from_str(langs_json) {
+        Ok(v) => v,
+        Err(_) => return "{}".to_string(),
+    };
+    let words: Vec<String> = match serde_json::from_str(words_json) {
+        Ok(v) => v,
+        Err(_) => return "{}".to_string(),
+    };
+    if specs.is_empty() || words.is_empty() {
+        return "{}".to_string();
+    }
+
+    let mut guard = match spell_cache().lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    };
+    ensure_personal_words(&mut guard, personal_path);
+
+    let mut active_specs: Vec<(String, String)> = Vec::with_capacity(specs.len());
+    for s in specs {
+        let lookup_key = if s.path.trim().is_empty() {
+            s.code.trim().to_string()
+        } else {
+            s.path.trim().to_string()
+        };
+        if lookup_key.is_empty() {
+            continue;
+        }
+        if !guard.dicts.contains_key(&lookup_key) {
+            if let Ok(dict) = load_dictionary(&lookup_key) {
+                guard.dicts.insert(lookup_key.clone(), dict);
+            }
+        }
+        if guard.dicts.contains_key(&lookup_key) {
+            active_specs.push((s.code, lookup_key));
+        }
+    }
+
+    if active_specs.is_empty() {
+        return "{}".to_string();
+    }
+
+    let mut out: HashMap<String, BatchWordResult> = HashMap::with_capacity(words.len());
+    for raw_w in words {
+        let w = raw_w.trim();
+        if w.is_empty() {
+            continue;
+        }
+        if guard.personal_words.contains(&w.to_lowercase()) {
+            out.insert(
+                raw_w,
+                BatchWordResult {
+                    ok: true,
+                    sugs_by_lang: None,
+                },
+            );
+            continue;
+        }
+
+        let mut any_ok = false;
+        for (_, key) in &active_specs {
+            if let Some(d) = guard.dicts.get(key) {
+                if d.check(w) {
+                    any_ok = true;
+                    break;
+                }
+            }
+        }
+
+        if any_ok {
+            out.insert(
+                raw_w,
+                BatchWordResult {
+                    ok: true,
+                    sugs_by_lang: None,
+                },
+            );
+        } else {
+            let mut sugs_map: HashMap<String, Vec<String>> = HashMap::with_capacity(active_specs.len());
+            for (code, key) in &active_specs {
+                if let Some(d) = guard.dicts.get(key) {
+                    let mut sugs = Vec::new();
+                    d.suggest(w, &mut sugs);
+                    sugs.truncate(5);
+                    sugs_map.insert(code.clone(), sugs);
+                }
+            }
+            out.insert(
+                raw_w,
+                BatchWordResult {
+                    ok: false,
+                    sugs_by_lang: Some(sugs_map),
+                },
+            );
+        }
+    }
+
+    serde_json::to_string(&out).unwrap_or_else(|_| "{}".to_string())
+}
+
+#[no_mangle]
+pub extern "C" fn notas_spell_list_json() -> *mut c_char {
+    into_c_string_ptr(crate::spell_cli::build_list_json())
+}
+
+#[no_mangle]
+pub extern "C" fn notas_spell_check_batch(
+    langs_json_ptr: *const c_char,
+    words_json_ptr: *const c_char,
+    personal_path_ptr: *const c_char,
+) -> *mut c_char {
+    if langs_json_ptr.is_null() || words_json_ptr.is_null() {
+        return into_c_string_ptr("{}".to_string());
+    }
+    let langs_json = unsafe { CStr::from_ptr(langs_json_ptr) }.to_string_lossy();
+    let words_json = unsafe { CStr::from_ptr(words_json_ptr) }.to_string_lossy();
+    let personal_path = if personal_path_ptr.is_null() {
+        std::borrow::Cow::Borrowed("")
+    } else {
+        unsafe { CStr::from_ptr(personal_path_ptr) }.to_string_lossy()
+    };
+    into_c_string_ptr(check_words_batch_in_process(&langs_json, &words_json, &personal_path))
+}
+
+#[no_mangle]
+pub extern "C" fn notas_spell_unload() {
+    if let Ok(mut guard) = spell_cache().lock() {
+        guard.dicts.clear();
+        guard.dicts.shrink_to_fit();
+        guard.personal_words.clear();
+        guard.personal_words.shrink_to_fit();
+        guard.personal_path = None;
+        guard.personal_mtime = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,5 +449,20 @@ mod tests {
         let en_us = load_dictionary("en_US").expect("Cargar en_US embebido");
         assert!(en_us.check("world"));
         assert!(!en_us.check("wrold"));
+    }
+
+    #[test]
+    fn test_in_process_batch_and_unload() {
+        let langs = r#"[{"code":"es_AR","path":"es_AR"},{"code":"en_US","path":"en_US"}]"#;
+        let words = r#"["casa","world","holaa"]"#;
+        let res_json = check_words_batch_in_process(langs, words, "");
+        let parsed: serde_json::Value = serde_json::from_str(&res_json).expect("valid json");
+        assert_eq!(parsed["casa"]["ok"], serde_json::json!(true));
+        assert_eq!(parsed["world"]["ok"], serde_json::json!(true));
+        assert_eq!(parsed["holaa"]["ok"], serde_json::json!(false));
+        assert!(parsed["holaa"]["sugsByLang"]["es_AR"].as_array().map(|a| !a.is_empty()).unwrap_or(false));
+        notas_spell_unload();
+        let guard = spell_cache().lock().unwrap();
+        assert!(guard.dicts.is_empty());
     }
 }

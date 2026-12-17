@@ -1,19 +1,49 @@
 pragma Singleton
 import QtQuick
 import Notas
-import "I18nCatalogs.js" as Catalogs
 
 QtObject {
     id: root
+
+    property var _catalogsCache: ({})
+    readonly property var _meta: (typeof Sys !== "undefined" && typeof Sys.i18nMeta === "function")
+        ? Sys.i18nMeta()
+        : ({ languages: [] })
+    readonly property var availableLanguages: (_meta && Array.isArray(_meta.languages)) ? _meta.languages : []
+    readonly property var _knownCodes: {
+        var map = {};
+        var list = root.availableLanguages;
+        for (var i = 0; i < list.length; i++) {
+            if (list[i] && list[i].code) {
+                map[list[i].code] = true;
+            }
+        }
+        return map;
+    }
+
+    function _getCatalog(code) {
+        var c = code || "es_ar";
+        if (root._catalogsCache[c]) {
+            return root._catalogsCache[c];
+        }
+        if (typeof Sys !== "undefined" && typeof Sys.i18nCatalog === "function") {
+            var loaded = Sys.i18nCatalog(c);
+            if (loaded && typeof loaded === "object") {
+                root._catalogsCache[c] = loaded;
+                return loaded;
+            }
+        }
+        return null;
+    }
 
     function _resolveCatalogCode(raw) {
         if (!raw || typeof raw !== "string") return "es_ar";
         var norm = raw.trim().split(".")[0].split("@")[0].toLowerCase().replace("-", "_");
         if (!norm || norm === "auto") return "";
-        if (Catalogs.catalogs[norm]) return norm;
+        if (root._knownCodes[norm]) return norm;
         var base = norm.split("_")[0];
         if (base === "es") return "es_ar";
-        if (Catalogs.catalogs[base]) return base;
+        if (root._knownCodes[base]) return base;
         return "es_ar";
     }
 
@@ -31,7 +61,11 @@ QtObject {
         return resolved || "es_ar";
     }
 
-    readonly property var availableLanguages: Catalogs.meta.languages || []
+    onCurrentLanguageChanged: {
+        // Conservar en caché solo el idioma activo para minimizar heap JS
+        var active = root._catalogsCache[root.currentLanguage];
+        root._catalogsCache = active ? (function() { var o = {}; o[root.currentLanguage] = active; return o; })() : ({});
+    }
 
     function setLanguage(lang) {
         if (typeof ConfigBackend !== "undefined") {
@@ -89,22 +123,26 @@ QtObject {
         var pathParts = path.split(".");
 
         // 1. Idioma activo
-        var activeCatalog = Catalogs.catalogs[currentLanguage] || Catalogs.catalogs["es_ar"];
+        var activeCatalog = _getCatalog(currentLanguage) || _getCatalog("es_ar");
         var res = _resolveInCatalog(activeCatalog, path, key, parts, pathParts);
         if (typeof res === "string") return res;
 
         // 2. Fallback a inglés
-        var enCatalog = Catalogs.catalogs["en"];
-        if (enCatalog && currentLanguage !== "en") {
-            res = _resolveInCatalog(enCatalog, path, key, parts, pathParts);
-            if (typeof res === "string") return res;
+        if (currentLanguage !== "en") {
+            var enCatalog = _getCatalog("en");
+            if (enCatalog) {
+                res = _resolveInCatalog(enCatalog, path, key, parts, pathParts);
+                if (typeof res === "string") return res;
+            }
         }
 
         // 3. Fallback a español si el idioma no es español ni inglés
-        var esCatalog = Catalogs.catalogs["es_ar"];
-        if (esCatalog && currentLanguage !== "es_ar" && currentLanguage !== "es_es") {
-            res = _resolveInCatalog(esCatalog, path, key, parts, pathParts);
-            if (typeof res === "string") return res;
+        if (currentLanguage !== "es_ar" && currentLanguage !== "es_es") {
+            var esCatalog = _getCatalog("es_ar");
+            if (esCatalog) {
+                res = _resolveInCatalog(esCatalog, path, key, parts, pathParts);
+                if (typeof res === "string") return res;
+            }
         }
 
         return fallback !== undefined ? fallback : path;
@@ -116,14 +154,16 @@ QtObject {
         var parts = key.split(".");
         var pathParts = path.split(".");
 
-        var activeCatalog = Catalogs.catalogs[currentLanguage] || Catalogs.catalogs["es_ar"];
+        var activeCatalog = _getCatalog(currentLanguage) || _getCatalog("es_ar");
         var res = _resolveArrayInCatalog(activeCatalog, path, key, parts, pathParts);
         if (Array.isArray(res)) return res;
 
-        var enCatalog = Catalogs.catalogs["en"];
-        if (enCatalog && currentLanguage !== "en") {
-            res = _resolveArrayInCatalog(enCatalog, path, key, parts, pathParts);
-            if (Array.isArray(res)) return res;
+        if (currentLanguage !== "en") {
+            var enCatalog = _getCatalog("en");
+            if (enCatalog) {
+                res = _resolveArrayInCatalog(enCatalog, path, key, parts, pathParts);
+                if (Array.isArray(res)) return res;
+            }
         }
 
         return fallback !== undefined ? fallback : [];

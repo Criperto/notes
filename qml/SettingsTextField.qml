@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Effects
 import Notas
 
 Rectangle {
@@ -58,19 +57,10 @@ Rectangle {
             visible: root.iconSource !== ""
             Layout.preferredWidth: 15
             Layout.preferredHeight: 15
-            source: root.iconSource
+            source: Theme.tintedIcon(root.iconSource, textInput.activeFocus ? Theme.accent : Theme.muted)
             sourceSize: Qt.size(15, 15)
             smooth: true
             mipmap: true
-            layer.enabled: true
-            layer.effect: MultiEffect {
-                colorization: 1.0
-                colorizationColor: textInput.activeFocus ? Theme.accent : Theme.muted
-                Behavior on colorizationColor {
-                    enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
-                    ColorAnimation { duration: 150 }
-                }
-            }
         }
 
         Item {
@@ -200,13 +190,8 @@ Rectangle {
                     visible: root.actionButtonIcon !== ""
                     Layout.preferredWidth: 13
                     Layout.preferredHeight: 13
-                    source: root.actionButtonIcon
+                    source: Theme.tintedIcon(root.actionButtonIcon, Theme.accent)
                     sourceSize: Qt.size(13, 13)
-                    layer.enabled: true
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: Theme.accent
-                    }
                 }
 
                 Text {

@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Effects
 import QtQuick.Window
 import Notas
 import "."
@@ -1725,15 +1724,13 @@ Item {
                         anchors.centerIn: parent
                         width: 18
                         height: 18
-                        source: Theme.iconsPath + (itemRow.checked ? "check-box.svg" : "check-box-outline-blank.svg")
+                        source: Theme.tintedIcon(
+                            itemRow.checked ? "check-box.svg" : "check-box-outline-blank.svg",
+                            itemRow.checked ? Theme.accent : Theme.muted
+                        )
                         sourceSize: Qt.size(18, 18)
                         smooth: true
                         mipmap: true
-                        layer.enabled: visible && !GamemodeService.gamemodeActive
-                        layer.effect: MultiEffect {
-                            colorization: 1.0
-                            colorizationColor: itemRow.checked ? Theme.accent : Theme.muted
-                        }
                     }
 
                     MouseArea {
@@ -2842,15 +2839,10 @@ Item {
                                     Layout.alignment: Qt.AlignHCenter
                                     Layout.preferredWidth: 24
                                     Layout.preferredHeight: 24
-                                    source: Theme.iconsPath + "broken-image.svg"
+                                    source: Theme.tintedIcon("broken-image.svg", Theme.danger)
                                     sourceSize: Qt.size(24, 24)
                                     smooth: true
                                     mipmap: true
-                                    layer.enabled: visible && !GamemodeService.gamemodeActive
-                                    layer.effect: MultiEffect {
-                                        colorization: 1.0
-                                        colorizationColor: Theme.danger
-                                    }
                                 }
 
                                 Text {

@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Effects
 import QtQuick.Controls
 import Notas
 import "Inline.js" as Inline
@@ -653,17 +652,12 @@ Rectangle {
                                 Image {
                                     Layout.preferredWidth: 14
                                     Layout.preferredHeight: 14
-                                    source: Theme.iconsPath + "chevron-down.svg"
+                                    source: Theme.tintedIcon("chevron-down.svg", Theme.accent)
                                     sourceSize: Qt.size(14, 14)
                                     rotation: detailsCard.isOpen ? 0 : -90
                                     Behavior on rotation {
                                         enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
                                         NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
-                                    }
-                                    layer.enabled: visible && !GamemodeService.gamemodeActive
-                                    layer.effect: MultiEffect {
-                                        colorization: 1.0
-                                        colorizationColor: Theme.accent
                                     }
                                 }
 
@@ -1169,13 +1163,8 @@ Rectangle {
 
                 Image {
                     Layout.preferredWidth: 14; Layout.preferredHeight: 14
-                    source: Theme.iconsPath + "html-block.svg"
+                    source: Theme.tintedIcon("html-block.svg", Theme.accent)
                     sourceSize: Qt.size(14, 14)
-                    layer.enabled: visible && !GamemodeService.gamemodeActive
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: Theme.accent
-                    }
                 }
 
                 Text {
@@ -1206,10 +1195,8 @@ Rectangle {
                         spacing: 5
                         Image {
                             Layout.preferredWidth: 12; Layout.preferredHeight: 12
-                            source: Theme.iconsPath + "check.svg"
+                            source: Theme.tintedIcon("check.svg", Theme.accent)
                             sourceSize: Qt.size(12, 12)
-                            layer.enabled: visible && !GamemodeService.gamemodeActive
-                            layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.accent }
                         }
                         Text {
                             text: I18n.t("notes.math.done", "Listo")
@@ -1238,13 +1225,11 @@ Rectangle {
                     Image {
                         anchors.centerIn: parent
                         width: 14; height: 14
-                        source: Theme.iconsPath + (root.copiedRecently ? "check.svg" : "content-copy.svg")
+                        source: Theme.tintedIcon(
+                            root.copiedRecently ? "check.svg" : "content-copy.svg",
+                            root.copiedRecently ? Theme.accent : (copyMa.containsMouse ? Theme.text : Theme.muted)
+                        )
                         sourceSize: Qt.size(14, 14)
-                        layer.enabled: visible && !GamemodeService.gamemodeActive
-                        layer.effect: MultiEffect {
-                            colorization: 1.0
-                            colorizationColor: root.copiedRecently ? Theme.accent : (copyMa.containsMouse ? Theme.text : Theme.muted)
-                        }
                     }
                     MouseArea {
                         id: copyMa
@@ -1270,13 +1255,8 @@ Rectangle {
                     Image {
                         anchors.centerIn: parent
                         width: 14; height: 14
-                        source: Theme.iconsPath + "delete.svg"
+                        source: Theme.tintedIcon("delete.svg", delMa.containsMouse ? Theme.danger : Theme.muted)
                         sourceSize: Qt.size(14, 14)
-                        layer.enabled: visible && !GamemodeService.gamemodeActive
-                        layer.effect: MultiEffect {
-                            colorization: 1.0
-                            colorizationColor: delMa.containsMouse ? Theme.danger : Theme.muted
-                        }
                     }
                     MouseArea {
                         id: delMa
@@ -1511,13 +1491,8 @@ Rectangle {
         Image {
             anchors.centerIn: parent
             width: 13; height: 13
-            source: Theme.iconsPath + "edit.svg"
+            source: Theme.tintedIcon("edit.svg", hoverEditMa.containsMouse ? Theme.accent : Theme.muted)
             sourceSize: Qt.size(13, 13)
-            layer.enabled: visible && !GamemodeService.gamemodeActive
-            layer.effect: MultiEffect {
-                colorization: 1.0
-                colorizationColor: hoverEditMa.containsMouse ? Theme.accent : Theme.muted
-            }
         }
 
         MouseArea {

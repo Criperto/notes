@@ -293,6 +293,22 @@ QtObject {
     // ── Ruta base de iconos vectoriales ──────────────────────────────────
     readonly property string iconsPath: "qrc:/qt/qml/Notas/assets/icons/"
 
+    function _hexByte(v) {
+        var n = Math.max(0, Math.min(255, Math.round(v * 255)));
+        return (n < 16 ? "0" : "") + n.toString(16);
+    }
+
+    function tintedIcon(iconName, col) {
+        if (!iconName || iconName === "") return "";
+        var rel = String(iconName);
+        var slashIdx = rel.lastIndexOf("/");
+        if (slashIdx !== -1) rel = rel.substring(slashIdx + 1);
+        if (rel === "") return "";
+        var c = (col !== undefined && col !== null && col !== "") ? Qt.color(col) : Qt.color(root.text);
+        var hex = _hexByte(c.a) + _hexByte(c.r) + _hexByte(c.g) + _hexByte(c.b);
+        return "image://tinted/" + hex + "/" + rel;
+    }
+
     // ── Colores especiales (idéntico a Theme.qml de Quickshell) ──────────
     readonly property color background: (_activePalette && _activePalette.special && _activePalette.special.background) ? Qt.color(_activePalette.special.background) : "#000000"
     readonly property color foreground: (_activePalette && _activePalette.special && _activePalette.special.foreground) ? Qt.color(_activePalette.special.foreground) : "#ffffff"

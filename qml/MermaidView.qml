@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Effects
 import QtQuick.Shapes
 import QtQuick.Controls
 import Notas
@@ -168,13 +167,8 @@ Item {
                 spacing: 8
                 Image {
                     width: 16; height: 16
-                    source: Theme.iconsPath + (root.isUnsupported ? "info.svg" : "alert.svg")
+                    source: Theme.tintedIcon(root.isUnsupported ? "info.svg" : "alert.svg", root.isUnsupported ? Theme.accent : Theme.danger)
                     sourceSize: Qt.size(16, 16)
-                    layer.enabled: true
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: root.isUnsupported ? Theme.accent : Theme.danger
-                    }
                 }
                 Text {
                     text: root.isUnsupported

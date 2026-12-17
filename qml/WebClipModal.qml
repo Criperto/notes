@@ -2,7 +2,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-import QtQuick.Effects
 import Notas
 
 Item {
@@ -156,15 +155,10 @@ Item {
                         anchors.centerIn: parent
                         width: 22
                         height: 22
-                        source: Theme.iconsPath + "web-clip.svg"
+                        source: Theme.tintedIcon("web-clip.svg", Theme.primary)
                         sourceSize: Qt.size(22, 22)
                         smooth: true
                         mipmap: true
-                        layer.enabled: true
-                        layer.effect: MultiEffect {
-                            colorization: 1.0
-                            colorizationColor: Theme.primary
-                        }
                     }
                 }
 
@@ -199,15 +193,10 @@ Item {
                         anchors.centerIn: parent
                         width: 18
                         height: 18
-                        source: Theme.iconsPath + "close.svg"
+                        source: Theme.tintedIcon("close.svg", closeMa.containsMouse ? Theme.text : Theme.muted)
                         sourceSize: Qt.size(18, 18)
                         smooth: true
                         mipmap: true
-                        layer.enabled: true
-                        layer.effect: MultiEffect {
-                            colorization: 1.0
-                            colorizationColor: closeMa.containsMouse ? Theme.text : Theme.muted
-                        }
                     }
 
                     MouseArea {
@@ -263,15 +252,10 @@ Item {
                         Image {
                             Layout.preferredWidth: 20
                             Layout.preferredHeight: 20
-                            source: Theme.iconsPath + "link.svg"
+                            source: Theme.tintedIcon("link.svg", urlInput.activeFocus ? Theme.primary : Theme.muted)
                             sourceSize: Qt.size(20, 20)
                             smooth: true
                             mipmap: true
-                            layer.enabled: true
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: urlInput.activeFocus ? Theme.primary : Theme.muted
-                            }
                         }
 
                         TextInput {
@@ -315,15 +299,10 @@ Item {
                                 anchors.centerIn: parent
                                 width: 16
                                 height: 16
-                                source: Theme.iconsPath + "content-paste.svg"
+                                source: Theme.tintedIcon("content-paste.svg", Theme.muted)
                                 sourceSize: Qt.size(16, 16)
                                 smooth: true
                                 mipmap: true
-                                layer.enabled: true
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: Theme.muted
-                                }
                             }
 
                             MouseArea {
@@ -364,15 +343,10 @@ Item {
                         Image {
                             Layout.preferredWidth: 20
                             Layout.preferredHeight: 20
-                            source: Theme.iconsPath + (root.downloadImages ? "check-box.svg" : "check-box-outline-blank.svg")
+                            source: Theme.tintedIcon(root.downloadImages ? "check-box.svg" : "check-box-outline-blank.svg", root.downloadImages ? Theme.primary : Theme.muted)
                             sourceSize: Qt.size(20, 20)
                             smooth: true
                             mipmap: true
-                            layer.enabled: true
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: root.downloadImages ? Theme.primary : Theme.muted
-                            }
                         }
 
                         Text {
@@ -410,15 +384,10 @@ Item {
                         Image {
                             Layout.preferredWidth: 20
                             Layout.preferredHeight: 20
-                            source: Theme.iconsPath + (root.mainContentOnly ? "check-box.svg" : "check-box-outline-blank.svg")
+                            source: Theme.tintedIcon(root.mainContentOnly ? "check-box.svg" : "check-box-outline-blank.svg", root.mainContentOnly ? Theme.primary : Theme.muted)
                             sourceSize: Qt.size(20, 20)
                             smooth: true
                             mipmap: true
-                            layer.enabled: true
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: root.mainContentOnly ? Theme.primary : Theme.muted
-                            }
                         }
 
                         Text {
@@ -459,15 +428,10 @@ Item {
                     Image {
                         Layout.preferredWidth: 18
                         Layout.preferredHeight: 18
-                        source: Theme.iconsPath + "error.svg"
+                        source: Theme.tintedIcon("error.svg", Theme.red)
                         sourceSize: Qt.size(18, 18)
                         smooth: true
                         mipmap: true
-                        layer.enabled: true
-                        layer.effect: MultiEffect {
-                            colorization: 1.0
-                            colorizationColor: Theme.red
-                        }
                     }
 
                     Text {
@@ -492,15 +456,10 @@ Item {
                     id: loadingSpinner
                     Layout.preferredWidth: 20
                     Layout.preferredHeight: 20
-                    source: Theme.iconsPath + "refresh.svg"
+                    source: Theme.tintedIcon("refresh.svg", Theme.primary)
                     sourceSize: Qt.size(20, 20)
                     smooth: true
                     mipmap: true
-                    layer.enabled: true
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: Theme.primary
-                    }
 
                     // NumberAnimation estándar para evitar coil whine y loops de render thread
                     NumberAnimation on rotation {
@@ -580,15 +539,10 @@ Item {
                         Image {
                             Layout.preferredWidth: 18
                             Layout.preferredHeight: 18
-                            source: Theme.iconsPath + "web-clip.svg"
+                            source: Theme.tintedIcon("web-clip.svg", parent.parent.canClip ? Theme.textOn(Theme.primary) : Theme.muted)
                             sourceSize: Qt.size(18, 18)
                             smooth: true
                             mipmap: true
-                            layer.enabled: true
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: parent.parent.canClip ? Theme.textOn(Theme.primary) : Theme.muted
-                            }
                         }
 
                         Text {

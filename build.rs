@@ -15,7 +15,9 @@ fn main() {
     if let Ok(entries) = fs::read_dir("qml") {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("js") {
+            if path.extension().and_then(|s| s.to_str()) == Some("js")
+                && path.file_name().and_then(|s| s.to_str()) != Some("I18nCatalogs.js")
+            {
                 resources.push(path.to_string_lossy().into_owned());
             }
         }

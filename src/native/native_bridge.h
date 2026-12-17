@@ -26,6 +26,7 @@
 #include <QColor>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QThreadPool>
 #include <QVector>
 #include <QtQmlIntegration/qqmlintegration.h>
 
@@ -304,6 +305,9 @@ public:
     Q_INVOKABLE bool purgeTrashEntry(const QString &entryId) const;
     Q_INVOKABLE bool movePath(const QString &oldPath, const QString &newPath);
     Q_INVOKABLE QVariantList listAssetFiles(const QString &notesDir) const;
+    Q_INVOKABLE void releaseMemory(bool releaseWindowResources = false);
+    Q_INVOKABLE QJsonObject i18nMeta() const;
+    Q_INVOKABLE QJsonObject i18nCatalog(const QString &code) const;
 
 signals:
     void clipboardTextChanged();
@@ -609,11 +613,15 @@ class SpellBackend : public QObject {
 
 public:
     explicit SpellBackend(QObject *parent = nullptr);
+    ~SpellBackend() override;
 
     QStringList availableDictionaries() const { return m_availableDictionaries; }
     QStringList personalWords() const { return m_personalWords; }
 
     Q_INVOKABLE QJsonObject checkWords(const QString &lang, const QStringList &words);
+    Q_INVOKABLE QString listDictionariesJson() const;
+    Q_INVOKABLE void checkWordsBatchAsync(int requestId, const QVariantList &langSpecs, const QStringList &words);
+    Q_INVOKABLE void unloadDictionaries();
     Q_INVOKABLE void addPersonalWord(const QString &word);
     Q_INVOKABLE void removePersonalWord(const QString &word);
     Q_INVOKABLE void clearPersonalWords();
@@ -622,6 +630,7 @@ public:
 signals:
     void availableDictionariesChanged();
     void personalWordsChanged();
+    void batchChecked(int requestId, const QJsonObject &results);
 
 private:
     void discoverDictionaries();
@@ -631,6 +640,7 @@ private:
 
     QStringList m_availableDictionaries;
     QStringList m_personalWords;
+    QThreadPool m_spellPool;
 };
 
 // ── 7. CodeSyntaxHighlighter (QML_ELEMENT para TextEdit) ────────────────────

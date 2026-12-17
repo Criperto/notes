@@ -26,6 +26,7 @@ Item {
     focus: true
 
     property bool _isDestroyed: false
+    property bool _componentReady: false
     property bool _isDeleting: false
     property alias blockEditor: blockEditor
 
@@ -179,8 +180,15 @@ Item {
         }
     }
 
-    Component.onDestruction: {
-        root._isDestroyed = true;
+    function _stopAllTimers() {
+        if (typeof autoSaveTimer !== "undefined" && autoSaveTimer) autoSaveTimer.stop();
+        if (typeof findRecalcTimer !== "undefined" && findRecalcTimer) findRecalcTimer.stop();
+        if (typeof sourceGeomTimer !== "undefined" && sourceGeomTimer) sourceGeomTimer.stop();
+        if (typeof zoomPillTimer !== "undefined" && zoomPillTimer) zoomPillTimer.stop();
+        if (typeof toastTimer !== "undefined" && toastTimer) toastTimer.stop();
+    }
+
+    function _flushSaveOnDestruction() {
         if (root._isDeleting || root.isPreviewMode || root.isManualSaveOnly || root._discardUnsavedOnClose) return;
         if (root.loadedSlug && !(typeof NotesService !== "undefined" && NotesService.isDeletingKey && NotesService.isDeletingKey(root.loadedSlug))) {
             if (typeof NotesService !== "undefined" && NotesService.isUntouchedDraft && NotesService.isUntouchedDraft(root.loadedSlug)) return;
@@ -202,6 +210,22 @@ Item {
             } else {
                 NotesService.flushPendingSave();
             }
+        }
+    }
+
+    Component.onCompleted: {
+        root._componentReady = true;
+        if (root.noteData && root.loadedSlug === "") {
+            root._applyNoteData();
+        }
+    }
+
+    Component.onDestruction: {
+        root._isDestroyed = true;
+        root._stopAllTimers();
+        root._flushSaveOnDestruction();
+        if (typeof SpellService !== "undefined" && typeof SpellService.releaseMemory === "function") {
+            SpellService.releaseMemory();
         }
     }
 
@@ -232,6 +256,7 @@ Item {
     }
 
     function clearClosedNote() {
+        root._stopAllTimers();
         root.isClosing = false;
         root._isDeleting = false;
         root.forceReadOnly = false;
@@ -255,6 +280,11 @@ Item {
 
     // ── Sincronización al cambiar la nota activa ───────────────────────────
     onNoteDataChanged: {
+        if (!root._componentReady) return;
+        root._applyNoteData();
+    }
+
+    function _applyNoteData() {
         root.isClosing = false;
         root._isDeleting = false;
         root.forceReadOnly = false;
@@ -2007,17 +2037,8 @@ Item {
                             anchors.centerIn: parent
                             width: 18
                             height: 18
-                            source: Theme.iconsPath + "close.svg"
+                            source: Theme.tintedIcon("close.svg", backBtnMa.containsMouse ? Theme.text : Theme.muted)
                             sourceSize: Qt.size(18, 18)
-                            layer.enabled: true
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: backBtnMa.containsMouse ? Theme.text : Theme.muted
-                                Behavior on colorizationColor {
-                                    enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
-                                    ColorAnimation { duration: 140 }
-                                }
-                            }
                         }
 
                         MouseArea {
@@ -2225,13 +2246,8 @@ Item {
                         Image {
                             width: 14
                             height: 14
-                            source: Theme.iconsPath + "download.svg"
+                            source: Theme.tintedIcon("download.svg", Theme.textOn(Theme.accent))
                             sourceSize: Qt.size(14, 14)
-                            layer.enabled: true
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: Theme.textOn(Theme.accent)
-                            }
                         }
 
                         Text {
@@ -2648,13 +2664,8 @@ Item {
                     Image {
                         width: 18
                         height: 18
-                        source: Theme.iconsPath + "info.svg"
+                        source: Theme.tintedIcon("info.svg", Theme.accent)
                         sourceSize: Qt.size(18, 18)
-                        layer.enabled: true
-                        layer.effect: MultiEffect {
-                            colorization: 1.0
-                            colorizationColor: Theme.accent
-                        }
                     }
 
                     Text {
@@ -2683,13 +2694,8 @@ Item {
                             Image {
                                 width: 14
                                 height: 14
-                                source: Theme.iconsPath + "edit.svg"
+                                source: Theme.tintedIcon("edit.svg", Theme.text)
                                 sourceSize: Qt.size(14, 14)
-                                layer.enabled: true
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: Theme.text
-                                }
                             }
 
                             Text {
@@ -2738,13 +2744,8 @@ Item {
                             Image {
                                 width: 14
                                 height: 14
-                                source: Theme.iconsPath + "download.svg"
+                                source: Theme.tintedIcon("download.svg", Theme.textOn(Theme.accent))
                                 sourceSize: Qt.size(14, 14)
-                                layer.enabled: true
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: Theme.textOn(Theme.accent)
-                                }
                             }
 
                             Text {
@@ -3242,15 +3243,10 @@ Item {
                         Image {
                             Layout.preferredWidth: 14
                             Layout.preferredHeight: 14
-                            source: Theme.iconsPath + "code-blocks.svg"
+                            source: Theme.tintedIcon("code-blocks.svg", Theme.accent)
                             sourceSize: Qt.size(14, 14)
                             smooth: true
                             mipmap: true
-                            layer.enabled: true
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: Theme.accent
-                            }
                         }
 
                         Text {
@@ -3341,13 +3337,8 @@ Item {
 
                     Image {
                         width: 16; height: 16
-                        source: Theme.iconsPath + "link.svg"
+                        source: Theme.tintedIcon("link.svg", Theme.accent)
                         sourceSize: Qt.size(16, 16)
-                        layer.enabled: true
-                        layer.effect: MultiEffect {
-                            colorization: 1.0
-                            colorizationColor: Theme.accent
-                        }
                     }
 
                     TextInput {
@@ -3412,13 +3403,8 @@ Item {
                         Image {
                             anchors.centerIn: parent
                             width: 14; height: 14
-                            source: Theme.iconsPath + "close.svg"
+                            source: Theme.tintedIcon("close.svg", cancelWebMa.containsMouse ? Theme.danger : Theme.muted)
                             sourceSize: Qt.size(14, 14)
-                            layer.enabled: true
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: cancelWebMa.containsMouse ? Theme.danger : Theme.muted
-                            }
                         }
                         MouseArea {
                             id: cancelWebMa
@@ -3466,13 +3452,8 @@ Item {
 
                     Image {
                         width: 14; height: 14
-                        source: Theme.iconsPath + "search.svg"
+                        source: Theme.tintedIcon("search.svg", Theme.muted)
                         sourceSize: Qt.size(14, 14)
-                        layer.enabled: true
-                        layer.effect: MultiEffect {
-                            colorization: 1.0
-                            colorizationColor: Theme.muted
-                        }
                     }
 
                     TextInput {
@@ -3566,14 +3547,9 @@ Item {
                         Image {
                             anchors.centerIn: parent
                             width: 14; height: 14
-                            source: Theme.iconsPath + "chevron-down.svg"
+                            source: Theme.tintedIcon("chevron-down.svg", prevFindMa.containsMouse ? Theme.accent : Theme.text)
                             sourceSize: Qt.size(14, 14)
                             rotation: 180
-                            layer.enabled: true
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: prevFindMa.containsMouse ? Theme.accent : Theme.text
-                            }
                         }
                         MouseArea {
                             id: prevFindMa
@@ -3594,14 +3570,9 @@ Item {
                         Image {
                             anchors.centerIn: parent
                             width: 14; height: 14
-                            source: Theme.iconsPath + "chevron-down.svg"
+                            source: Theme.tintedIcon("chevron-down.svg", nextFindMa.containsMouse ? Theme.accent : Theme.text)
                             sourceSize: Qt.size(14, 14)
                             rotation: 0
-                            layer.enabled: true
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: nextFindMa.containsMouse ? Theme.accent : Theme.text
-                            }
                         }
                         MouseArea {
                             id: nextFindMa
@@ -4244,7 +4215,7 @@ Item {
                 NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
             }
 
-            layer.enabled: true
+            layer.enabled: visible && opacity > 0.005 && !GamemodeService.gamemodeActive
             layer.effect: MultiEffect {
                 shadowEnabled: true
                 shadowColor: Qt.rgba(0, 0, 0, 0.45)
@@ -4290,13 +4261,8 @@ Item {
                         spacing: 8
                         Image {
                             width: 16; height: 16
-                            source: Theme.iconsPath + "folder.svg"
+                            source: Theme.tintedIcon("folder.svg", Theme.accent)
                             sourceSize: Qt.size(16, 16)
-                            layer.enabled: true
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: Theme.accent
-                            }
                         }
                         Text {
                             Layout.fillWidth: true
@@ -4332,13 +4298,8 @@ Item {
                         spacing: 8
                         Image {
                             width: 16; height: 16
-                            source: Theme.iconsPath + "link.svg"
+                            source: Theme.tintedIcon("link.svg", Theme.accent)
                             sourceSize: Qt.size(16, 16)
-                            layer.enabled: true
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: Theme.accent
-                            }
                         }
                         Text {
                             Layout.fillWidth: true
@@ -4406,7 +4367,7 @@ Item {
                 NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
             }
 
-            layer.enabled: true
+            layer.enabled: visible && opacity > 0.005 && !GamemodeService.gamemodeActive
             layer.effect: MultiEffect {
                 shadowEnabled: true
                 shadowColor: Qt.rgba(0, 0, 0, 0.45)
@@ -4555,7 +4516,7 @@ Item {
                 NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
             }
 
-            layer.enabled: true
+            layer.enabled: visible && opacity > 0.005 && !GamemodeService.gamemodeActive
             layer.effect: MultiEffect {
                 shadowEnabled: true
                 shadowColor: Qt.rgba(0, 0, 0, 0.45)
@@ -4604,13 +4565,8 @@ Item {
 
                             Image {
                                 width: 16; height: 16
-                                source: Theme.iconsPath + (modelData.icon ? (modelData.icon + ".svg") : "diagram.svg")
+                                source: Theme.tintedIcon(modelData.icon ? (modelData.icon + ".svg") : "diagram.svg", Theme.accent)
                                 sourceSize: Qt.size(16, 16)
-                                layer.enabled: true
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: Theme.accent
-                                }
                             }
 
                             Text {
@@ -4681,7 +4637,7 @@ Item {
                 NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
             }
 
-            layer.enabled: true
+            layer.enabled: visible && opacity > 0.005 && !GamemodeService.gamemodeActive
             layer.effect: MultiEffect {
                 shadowEnabled: true
                 shadowColor: Qt.rgba(0, 0, 0, 0.45)
@@ -4730,13 +4686,8 @@ Item {
 
                             Image {
                                 width: 16; height: 16
-                                source: Theme.iconsPath + (modelData.icon ? (modelData.icon + ".svg") : "math.svg")
+                                source: Theme.tintedIcon(modelData.icon ? (modelData.icon + ".svg") : "math.svg", Theme.accent)
                                 sourceSize: Qt.size(16, 16)
-                                layer.enabled: true
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: Theme.accent
-                                }
                             }
 
                             Text {
@@ -4863,7 +4814,7 @@ Item {
                 NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
             }
 
-            layer.enabled: true
+            layer.enabled: visible && opacity > 0.005 && !GamemodeService.gamemodeActive
             layer.effect: MultiEffect {
                 shadowEnabled: true
                 shadowColor: Qt.rgba(0, 0, 0, 0.45)
@@ -5084,7 +5035,7 @@ Item {
                 NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
             }
 
-            layer.enabled: true
+            layer.enabled: visible && opacity > 0.005 && !GamemodeService.gamemodeActive
             layer.effect: MultiEffect {
                 shadowEnabled: true
                 shadowColor: Qt.rgba(0, 0, 0, 0.45)
@@ -5121,13 +5072,8 @@ Item {
 
                             Image {
                                 width: 16; height: 16
-                                source: Theme.iconsPath + modelData.icon
+                                source: Theme.tintedIcon(modelData.icon, alRow.isCur ? Theme.accent : Theme.text)
                                 sourceSize: Qt.size(16, 16)
-                                layer.enabled: true
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: alRow.isCur ? Theme.accent : Theme.text
-                                }
                             }
 
                             Text {
@@ -5189,7 +5135,7 @@ Item {
                 NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
             }
 
-            layer.enabled: true
+            layer.enabled: visible && opacity > 0.005 && !GamemodeService.gamemodeActive
             layer.effect: MultiEffect {
                 shadowEnabled: true
                 shadowColor: Qt.rgba(0, 0, 0, 0.45)
@@ -5222,13 +5168,8 @@ Item {
 
                             Image {
                                 width: 16; height: 16
-                                source: Theme.iconsPath + (modelData.icon ? (modelData.icon + ".svg") : "html-block.svg")
+                                source: Theme.tintedIcon(modelData.icon ? (modelData.icon + ".svg") : "html-block.svg", Theme.accent)
                                 sourceSize: Qt.size(16, 16)
-                                layer.enabled: true
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: Theme.accent
-                                }
                             }
 
                             Text {
@@ -5767,13 +5708,8 @@ Item {
                     Image {
                         Layout.preferredWidth: 20
                         Layout.preferredHeight: 20
-                        source: Theme.iconsPath + "warning.svg"
+                        source: Theme.tintedIcon("warning.svg", Theme.warning)
                         sourceSize: Qt.size(20, 20)
-                        layer.enabled: visible && !GamemodeService.gamemodeActive
-                        layer.effect: MultiEffect {
-                            colorization: 1.0
-                            colorizationColor: Theme.warning
-                        }
                     }
 
                     Text {

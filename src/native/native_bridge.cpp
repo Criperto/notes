@@ -1,4 +1,5 @@
 #include "native_bridge.h"
+#include "../cpp_init.h"
 
 #include <QCoreApplication>
 #include <QGuiApplication>
@@ -9,6 +10,7 @@
 #include <QBuffer>
 #include <QImage>
 #include <QImageReader>
+#include <QPainter>
 #include <QDirIterator>
 #include <QTextStream>
 #include <QRegularExpression>
@@ -20,12 +22,21 @@
 #include <QWindow>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QQuickImageProvider>
+#include <QQmlEngine>
+#include <QQmlApplicationEngine>
+#include <QtQml/qqml.h>
 #include <QUuid>
 #include <QSet>
 #include <QAbstractTextDocumentLayout>
 #include <QTextBlock>
+#include <QRunnable>
+#include <QMetaObject>
 #include <cmath>
 #include <iostream>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 namespace {
 QString xdgConfigBaseDir() {
@@ -949,7 +960,10 @@ QJsonObject Sys::readQtColors() const {
         }
     }
 
-    const QString styleOverride = QString::fromLocal8Bit(qgetenv("QT_STYLE_OVERRIDE"));
+    QString styleOverride = QString::fromLocal8Bit(qgetenv("QT_STYLE_OVERRIDE"));
+    if (styleOverride.isEmpty()) {
+        styleOverride = QString::fromLocal8Bit(qgetenv("NOTAS_ORIG_QT_STYLE_OVERRIDE"));
+    }
     const bool usesKvantum = qt6ctStyle.compare(QStringLiteral("kvantum"), Qt::CaseInsensitive) == 0
                           || styleOverride.contains(QStringLiteral("kvantum"), Qt::CaseInsensitive);
 
@@ -2210,6 +2224,119 @@ bool Sys::copyImageDataToClipboard(const QVariant &imageVariant) {
     return setClipboardQImage(img);
 }
 
+namespace {
+QPointer<QQmlEngine> s_qmlEngine;
+
+class TintedIconProvider : public QQuickImageProvider {
+public:
+    TintedIconProvider()
+        : QQuickImageProvider(QQuickImageProvider::Image)
+        , m_manifestDir(qEnvironmentVariable("NOTAS_MANIFEST_DIR"))
+        , m_devMode(qEnvironmentVariable("NOTAS_DEV") == QLatin1String("1"))
+    {}
+
+    QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override {
+        const int slashIdx = id.indexOf(QLatin1Char('/'));
+        if (slashIdx <= 0 || slashIdx + 1 >= id.size()) {
+            return QImage();
+        }
+        const QString hexToken = id.left(slashIdx);
+        const QString relName = id.mid(slashIdx + 1);
+        if (relName.isEmpty() || relName.contains(QStringLiteral("..")) || relName.startsWith(QLatin1Char('/'))) {
+            return QImage();
+        }
+
+        QColor tint(QLatin1Char('#') + hexToken);
+        if (!tint.isValid()) {
+            tint = QColor(Qt::white);
+        }
+
+        QString iconPath;
+        if (m_devMode && !m_manifestDir.isEmpty()) {
+            const QString devPath = m_manifestDir + QStringLiteral("/assets/icons/") + relName;
+            if (QFile::exists(devPath)) {
+                iconPath = devPath;
+            }
+        }
+        if (iconPath.isEmpty()) {
+            const QString qrcPath = QStringLiteral(":/qt/qml/Notas/assets/icons/") + relName;
+            if (QFile::exists(qrcPath)) {
+                iconPath = qrcPath;
+            } else if (!m_manifestDir.isEmpty()) {
+                const QString fallbackDev = m_manifestDir + QStringLiteral("/assets/icons/") + relName;
+                if (QFile::exists(fallbackDev)) {
+                    iconPath = fallbackDev;
+                }
+            }
+        }
+        if (iconPath.isEmpty()) {
+            return QImage();
+        }
+
+        QSize targetSize = requestedSize;
+        if (!targetSize.isValid() || targetSize.width() <= 0 || targetSize.height() <= 0) {
+            targetSize = QSize(24, 24);
+        }
+
+        QImageReader reader(iconPath);
+        reader.setScaledSize(targetSize);
+        QImage img = reader.read();
+        if (img.isNull()) {
+            return QImage();
+        }
+
+        if (img.format() != QImage::Format_ARGB32_Premultiplied) {
+            img = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        }
+
+        QPainter painter(&img);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        painter.fillRect(img.rect(), tint);
+        painter.end();
+
+        if (size) {
+            *size = img.size();
+        }
+        return img;
+    }
+
+private:
+    QString m_manifestDir;
+    bool m_devMode = false;
+};
+} // namespace
+
+extern "C" void notas_configure_engine(void *engine_ptr) {
+    auto *engine = static_cast<QQmlApplicationEngine *>(engine_ptr);
+    if (!engine) return;
+    s_qmlEngine = engine;
+    engine->addImageProvider(QStringLiteral("tinted"), new TintedIconProvider());
+}
+
+void Sys::releaseMemory(bool releaseWindowResources) {
+    QQmlEngine *eng = s_qmlEngine.data();
+    if (!eng) {
+        eng = qmlEngine(this);
+    }
+    if (eng) {
+        eng->collectGarbage();
+        eng->trimComponentCache();
+    }
+    if (releaseWindowResources) {
+        const auto windows = QGuiApplication::allWindows();
+        for (QWindow *w : windows) {
+            if (auto *qw = qobject_cast<QQuickWindow *>(w)) {
+                if (!qw->isVisible()) {
+                    qw->releaseResources();
+                }
+            }
+        }
+    }
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+}
+
 static QString historyDirForNote(const QString &notePath) {
     if (notePath.isEmpty()) return QString();
     QFileInfo fi(notePath);
@@ -2271,7 +2398,31 @@ extern "C" {
     char *notas_diff_lines(const char *text_a, const char *text_b);
     char *notas_diff_words(const char *line_a, const char *line_b);
     char *notas_detect_language(const char *text);
+    char *notas_spell_list_json();
+    char *notas_spell_check_batch(const char *langs_json, const char *words_json, const char *personal_path);
+    void notas_spell_unload();
+    char *notas_i18n_meta_json();
+    char *notas_i18n_catalog_json(const char *code);
     void notas_free_string(char *ptr);
+}
+
+QJsonObject Sys::i18nMeta() const {
+    char *resPtr = notas_i18n_meta_json();
+    if (!resPtr) return QJsonObject();
+    QByteArray jsonBytes(resPtr);
+    notas_free_string(resPtr);
+    QJsonDocument doc = QJsonDocument::fromJson(jsonBytes);
+    return doc.isObject() ? doc.object() : QJsonObject();
+}
+
+QJsonObject Sys::i18nCatalog(const QString &code) const {
+    QByteArray codeBytes = code.toUtf8();
+    char *resPtr = notas_i18n_catalog_json(codeBytes.constData());
+    if (!resPtr) return QJsonObject();
+    QByteArray jsonBytes(resPtr);
+    notas_free_string(resPtr);
+    QJsonDocument doc = QJsonDocument::fromJson(jsonBytes);
+    return doc.isObject() ? doc.object() : QJsonObject();
 }
 
 QString Sys::renderLatexSvg(const QString &latex, bool display, const QString &colorHex, double ptSize) const {
@@ -3489,8 +3640,81 @@ void ConfigBackend::reload() {
 SpellBackend::SpellBackend(QObject *parent)
     : QObject(parent)
 {
+    m_spellPool.setMaxThreadCount(1);
+    m_spellPool.setExpiryTimeout(10000);
     discoverDictionaries();
     loadPersonalWords();
+}
+
+SpellBackend::~SpellBackend() {
+    m_spellPool.clear();
+    m_spellPool.waitForDone(1500);
+    notas_spell_unload();
+}
+
+QString SpellBackend::listDictionariesJson() const {
+    char *resPtr = notas_spell_list_json();
+    if (!resPtr) return QStringLiteral("[]");
+    QString json = QString::fromUtf8(resPtr);
+    notas_free_string(resPtr);
+    return json;
+}
+
+void SpellBackend::unloadDictionaries() {
+    notas_spell_unload();
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+}
+
+void SpellBackend::checkWordsBatchAsync(int requestId, const QVariantList &langSpecs, const QStringList &words) {
+    if (langSpecs.isEmpty() || words.isEmpty()) {
+        QMetaObject::invokeMethod(this, [this, requestId]() {
+            emit batchChecked(requestId, QJsonObject());
+        }, Qt::QueuedConnection);
+        return;
+    }
+
+    QJsonArray specsArr;
+    for (const QVariant &v : langSpecs) {
+        QVariantMap m = v.toMap();
+        QString code = m.value(QStringLiteral("code")).toString();
+        QString path = m.value(QStringLiteral("path")).toString();
+        if (code.isEmpty() && path.isEmpty()) continue;
+        QJsonObject obj;
+        obj.insert(QStringLiteral("code"), code);
+        obj.insert(QStringLiteral("path"), path.isEmpty() ? code : path);
+        specsArr.append(obj);
+    }
+
+    QJsonArray wordsArr;
+    for (const QString &w : words) {
+        wordsArr.append(w);
+    }
+
+    const QByteArray langsBytes = QJsonDocument(specsArr).toJson(QJsonDocument::Compact);
+    const QByteArray wordsBytes = QJsonDocument(wordsArr).toJson(QJsonDocument::Compact);
+    const QByteArray personalBytes = personalDicPath().toUtf8();
+    QPointer<SpellBackend> self(this);
+
+    m_spellPool.start([self, requestId, langsBytes, wordsBytes, personalBytes]() {
+        char *resPtr = notas_spell_check_batch(langsBytes.constData(), wordsBytes.constData(), personalBytes.constData());
+        QJsonObject obj;
+        if (resPtr) {
+            QJsonDocument doc = QJsonDocument::fromJson(QByteArray(resPtr));
+            notas_free_string(resPtr);
+            if (doc.isObject()) {
+                obj = doc.object();
+            }
+        }
+        if (!self.isNull()) {
+            QMetaObject::invokeMethod(self.data(), [self, requestId, obj]() {
+                if (!self.isNull()) {
+                    emit self->batchChecked(requestId, obj);
+                }
+            }, Qt::QueuedConnection);
+        }
+    });
 }
 
 void SpellBackend::refreshDictionaries() {
@@ -3621,69 +3845,45 @@ QJsonObject SpellBackend::checkWords(const QString &lang, const QStringList &wor
         }
     }
 
-    QFileInfo pdFi(personalDicPath());
-    pdFi.dir().mkpath(QStringLiteral("."));
-    if (!pdFi.exists()) {
-        QFile pf(personalDicPath());
-        if (pf.open(QIODevice::WriteOnly | QIODevice::Text)) pf.close();
-    }
+    QJsonArray specsArr;
+    QJsonObject specObj;
+    specObj.insert(QStringLiteral("code"), dict);
+    specObj.insert(QStringLiteral("path"), dictArg);
+    specsArr.append(specObj);
 
-    QString appBin = QCoreApplication::applicationFilePath();
-    if (appBin.isEmpty()) appBin = QStringLiteral("criperto-notes");
-
-    QProcess proc;
-    proc.start(appBin, {QStringLiteral("spell-pipe"), QStringLiteral("-d"), dictArg, QStringLiteral("-p"), personalDicPath()});
-    if (!proc.waitForStarted(1500)) {
-        return result;
-    }
-
-    QTextStream out(&proc);
-    for (const auto &w : words) {
-        if (m_personalWords.contains(w, Qt::CaseInsensitive)) {
-            continue;
+    QJsonArray wordsArr;
+    for (const QString &w : words) {
+        if (!m_personalWords.contains(w, Qt::CaseInsensitive)) {
+            wordsArr.append(w);
         }
-        out << "^" << w << "\n";
     }
-    out.flush();
-    proc.closeWriteChannel();
+    if (wordsArr.isEmpty()) return result;
 
-    if (!proc.waitForFinished(2000)) {
-        proc.kill();
-    }
+    const QByteArray langsBytes = QJsonDocument(specsArr).toJson(QJsonDocument::Compact);
+    const QByteArray wordsBytes = QJsonDocument(wordsArr).toJson(QJsonDocument::Compact);
+    const QByteArray personalBytes = personalDicPath().toUtf8();
+    char *resPtr = notas_spell_check_batch(langsBytes.constData(), wordsBytes.constData(), personalBytes.constData());
+    if (!resPtr) return result;
 
-    QByteArray rawOut = proc.readAllStandardOutput();
-    QTextStream in(rawOut);
+    QJsonDocument doc = QJsonDocument::fromJson(QByteArray(resPtr));
+    notas_free_string(resPtr);
+    if (!doc.isObject()) return result;
 
-    while (!in.atEnd()) {
-        QString line = in.readLine().trimmed();
-        if (line.startsWith('&')) {
-            QStringList tokens = line.split(' ');
-            if (tokens.size() >= 5) {
-                QString word = tokens[1];
-                int colonIdx = line.indexOf(':');
-                QJsonArray suggArr;
-                if (colonIdx != -1) {
-                    QString suggs = line.mid(colonIdx + 1).trimmed();
-                    const auto parts = suggs.split(',', Qt::SkipEmptyParts);
-                    for (const auto &s : parts) {
-                        suggArr.append(s.trimmed());
-                    }
-                }
-                QJsonObject item;
-                item["valid"] = false;
-                item["suggestions"] = suggArr;
-                result[word] = item;
-            }
-        } else if (line.startsWith('#')) {
-            QStringList tokens = line.split(' ');
-            if (tokens.size() >= 2) {
-                QString word = tokens[1];
-                QJsonObject item;
-                item["valid"] = false;
-                item["suggestions"] = QJsonArray();
-                result[word] = item;
-            }
+    const QJsonObject rawObj = doc.object();
+    for (auto it = rawObj.constBegin(); it != rawObj.constEnd(); ++it) {
+        const QJsonObject entry = it.value().toObject();
+        if (entry.value(QStringLiteral("ok")).toBool(true)) continue;
+        QJsonArray suggArr;
+        const QJsonObject byLang = entry.value(QStringLiteral("sugsByLang")).toObject();
+        if (byLang.contains(dict)) {
+            suggArr = byLang.value(dict).toArray();
+        } else if (!byLang.isEmpty()) {
+            suggArr = byLang.constBegin().value().toArray();
         }
+        QJsonObject item;
+        item.insert(QStringLiteral("valid"), false);
+        item.insert(QStringLiteral("suggestions"), suggArr);
+        result.insert(it.key(), item);
     }
 
     return result;

@@ -24,8 +24,33 @@ ApplicationWindow {
     flags: Qt.Window | (winControls.visible ? Qt.FramelessWindowHint : 0)
 
     property bool _confirmedQuit: false
+    Timer {
+        id: hideTrimTimer
+        interval: 600
+        repeat: false
+        onTriggered: {
+            if (root.visible) return;
+            if (settingsLoader.active && (!settingsLoader.item || (!settingsLoader.item.isOpen && !settingsLoader.item.isClosing))) {
+                settingsLoader.active = false;
+            }
+            if (content && typeof content.unloadIdleModals === "function") {
+                content.unloadIdleModals();
+            }
+            if (typeof SpellService !== "undefined" && typeof SpellService.releaseMemory === "function") {
+                SpellService.releaseMemory();
+            }
+            if (typeof Sys !== "undefined" && typeof Sys.releaseMemory === "function") {
+                Sys.releaseMemory(true);
+            }
+        }
+    }
     onVisibleChanged: {
-        if (visible) _confirmedQuit = false;
+        if (visible) {
+            _confirmedQuit = false;
+            hideTrimTimer.stop();
+        } else {
+            hideTrimTimer.restart();
+        }
     }
 
     function requestAppClose() {
@@ -92,6 +117,14 @@ ApplicationWindow {
         sourceComponent: NotesSettingsModal {
             anchors.fill: parent
             backgroundSourceItem: content
+            onClosed: Qt.callLater(() => {
+                if (typeof settingsLoader !== "undefined" && settingsLoader.item && !settingsLoader.item.isOpen && !settingsLoader.item.isClosing) {
+                    settingsLoader.active = false;
+                    if (typeof Sys !== "undefined" && typeof Sys.releaseMemory === "function") {
+                        Sys.releaseMemory(false);
+                    }
+                }
+            })
         }
     }
 

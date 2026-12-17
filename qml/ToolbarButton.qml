@@ -1,6 +1,5 @@
 // ToolbarButton.qml — Botón reusable para la barra de herramientas del editor Markdown
 import QtQuick
-import QtQuick.Effects
 import Notas
 import "."
 import "EditorActions.js" as EA
@@ -67,13 +66,9 @@ Rectangle {
         anchors.centerIn: parent
         width: Theme.s(16)
         height: Theme.s(16)
-        source: tbRoot.iconSource
-        sourceSize: Qt.size(Theme.s(16), Theme.s(16))
-        layer.enabled: visible && !GamemodeService.gamemodeActive
-        layer.effect: MultiEffect {
-            colorization: 1.0
-            colorizationColor: tbRoot.disabled ? Theme.muted : (tbRoot.active ? Theme.accent : ((mouseArea.containsMouse || tbRoot.activeFocus) ? Theme.accent : Theme.text))
-        }
+        readonly property color _tintColor: tbRoot.disabled ? Theme.muted : (tbRoot.active ? Theme.accent : ((mouseArea.containsMouse || tbRoot.activeFocus) ? Theme.accent : Theme.text))
+        source: Theme.tintedIcon(tbRoot.iconSource, _tintColor)
+        sourceSize: Qt.size(Math.round(Theme.s(16)), Math.round(Theme.s(16)))
     }
 
     Text {

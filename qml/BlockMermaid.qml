@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Effects
 import QtQuick.Controls
 import Notas
 import "Inline.js" as Inline
@@ -211,13 +210,8 @@ Rectangle {
 
                 Image {
                     Layout.preferredWidth: 14; Layout.preferredHeight: 14
-                    source: Theme.iconsPath + "diagram.svg"
+                    source: Theme.tintedIcon("diagram.svg", Theme.accent)
                     sourceSize: Qt.size(14, 14)
-                    layer.enabled: true
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: Theme.accent
-                    }
                 }
 
                 Text {
@@ -253,13 +247,8 @@ Rectangle {
                         Image {
                             Layout.preferredWidth: 12
                             Layout.preferredHeight: 12
-                            source: Theme.iconsPath + "check.svg"
+                            source: Theme.tintedIcon("check.svg", Theme.accent)
                             sourceSize: Qt.size(12, 12)
-                            layer.enabled: true
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: Theme.accent
-                            }
                         }
 
                         Text {
@@ -295,13 +284,8 @@ Rectangle {
                     Image {
                         anchors.centerIn: parent
                         width: 13; height: 13
-                        source: Theme.iconsPath + "edit.svg"
+                        source: Theme.tintedIcon("edit.svg", editMa.containsMouse ? Theme.accent : Theme.muted)
                         sourceSize: Qt.size(13, 13)
-                        layer.enabled: true
-                        layer.effect: MultiEffect {
-                            colorization: 1.0
-                            colorizationColor: editMa.containsMouse ? Theme.accent : Theme.muted
-                        }
                     }
 
                     MouseArea {
@@ -338,13 +322,11 @@ Rectangle {
                     Image {
                         anchors.centerIn: parent
                         width: 13; height: 13
-                        source: Theme.iconsPath + (root.copiedRecently ? "check.svg" : "content-copy.svg")
+                        source: Theme.tintedIcon(
+                            root.copiedRecently ? "check.svg" : "content-copy.svg",
+                            root.copiedRecently ? Theme.success : (copyMa.containsMouse ? Theme.accent : Theme.muted)
+                        )
                         sourceSize: Qt.size(13, 13)
-                        layer.enabled: true
-                        layer.effect: MultiEffect {
-                            colorization: 1.0
-                            colorizationColor: root.copiedRecently ? Theme.success : (copyMa.containsMouse ? Theme.accent : Theme.muted)
-                        }
                     }
 
                     MouseArea {
@@ -395,13 +377,8 @@ Rectangle {
                     Image {
                         anchors.centerIn: parent
                         width: 13; height: 13
-                        source: Theme.iconsPath + "delete.svg"
+                        source: Theme.tintedIcon("delete.svg", delMa.containsMouse ? Theme.danger : Theme.muted)
                         sourceSize: Qt.size(13, 13)
-                        layer.enabled: true
-                        layer.effect: MultiEffect {
-                            colorization: 1.0
-                            colorizationColor: delMa.containsMouse ? Theme.danger : Theme.muted
-                        }
                     }
 
                     MouseArea {

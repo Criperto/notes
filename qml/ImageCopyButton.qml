@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Effects
 import Notas
 import "."
 
@@ -151,13 +150,8 @@ Item {
                 anchors.centerIn: parent
                 width: 13
                 height: 13
-                source: Theme.iconsPath + "zoom-in.svg"
+                source: Theme.tintedIcon("zoom-in.svg", root.isZoomHovered ? Theme.text : Theme.muted)
                 sourceSize: Qt.size(13, 13)
-                layer.enabled: root.visible && zoomBtn.visible
-                layer.effect: MultiEffect {
-                    colorization: 1.0
-                    colorizationColor: root.isZoomHovered ? Theme.text : Theme.muted
-                }
             }
 
             HoverHandler {
@@ -203,15 +197,11 @@ Item {
                 Image {
                     Layout.preferredWidth: 12
                     Layout.preferredHeight: 12
-                    source: Theme.iconsPath + (root.copiedRecently ? "check.svg" : "content-copy.svg")
+                    source: Theme.tintedIcon(
+                        root.copiedRecently ? "check.svg" : "content-copy.svg",
+                        root.copiedRecently ? Theme.success : (root.isCopyHovered ? Theme.text : Theme.muted)
+                    )
                     sourceSize: Qt.size(12, 12)
-                    layer.enabled: root.visible
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: root.copiedRecently
-                            ? Theme.success
-                            : (root.isCopyHovered ? Theme.text : Theme.muted)
-                    }
                 }
 
                 Text {

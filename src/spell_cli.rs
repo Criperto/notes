@@ -216,7 +216,7 @@ pub fn run(args: &[String]) {
     }
 }
 
-fn cmd_list() {
+pub fn build_list_json() -> String {
     let catalog = load_catalog();
     let installed = get_installed_dicts();
 
@@ -281,7 +281,11 @@ fn cmd_list() {
     }
 
     result.sort_by(|a, b| a.name.cmp(&b.name));
-    println!("{}", serde_json::to_string(&result).unwrap_or_default());
+    serde_json::to_string(&result).unwrap_or_else(|_| "[]".to_string())
+}
+
+fn cmd_list() {
+    println!("{}", build_list_json());
 }
 
 fn cmd_install(code: &str) {

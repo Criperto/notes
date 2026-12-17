@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Effects
 import QtQuick.Controls
 import Notas
 import "."
@@ -172,13 +171,8 @@ Item {
                 Image {
                     Layout.preferredWidth: 16
                     Layout.preferredHeight: 16
-                    source: Theme.iconsPath + "alert.svg"
+                    source: Theme.tintedIcon("alert.svg", Theme.danger)
                     sourceSize: Qt.size(16, 16)
-                    layer.enabled: true
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: Theme.danger
-                    }
                 }
 
                 Text {

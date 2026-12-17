@@ -43,9 +43,10 @@ QtObject {
     // ── Cache de palabras y sesión ───────────────────────────────────────
     property var _wordCache: ({})
     property var _sessionIgnored: ({})
-    property bool _pendingRefresh: false
     property var _activeBatches: []
+    property var _pendingRequests: ({})
     property int _batchSeq: 0
+    property int _reqSeq: 0
 
     function cancelOwner(owner) {
         if (!owner) return;
@@ -71,6 +72,14 @@ QtObject {
             }
         }
         root._activeBatches = [];
+        for (var rid in root._pendingRequests) {
+            var r = root._pendingRequests[rid];
+            if (r && r.q) {
+                r.q.cancelled = true;
+                r.q.callback = null;
+            }
+        }
+        root._pendingRequests = ({});
     }
 
     function _isOwnerValid(owner) {
@@ -83,16 +92,15 @@ QtObject {
         }
     }
 
-    // ── Detección de diccionarios instalados ──────────────────────────────
-    property var _listDictsProc: Process {
-        id: listDictsProc
-        command: [root.notasBin, "spell", "list"]
-        running: false
-        stdout: StdioCollector {
-            id: listDictsCollector
-            onStreamFinished: {
+    // ── Detección de diccionarios instalados (en proceso vía Rust FFI) ───
+    function refreshDicts() {
+        if (typeof SpellBackend !== "undefined") {
+            if (typeof SpellBackend.refreshDictionaries === "function") {
+                SpellBackend.refreshDictionaries();
+            }
+            if (typeof SpellBackend.listDictionariesJson === "function") {
                 try {
-                    var data = JSON.parse(listDictsCollector.text);
+                    var data = JSON.parse(SpellBackend.listDictionariesJson());
                     if (Array.isArray(data)) {
                         root.installedDicts = data;
                         var langs = [];
@@ -103,28 +111,13 @@ QtObject {
                         }
                         root.installedLanguages = langs;
                         root._updateHunspellProcess();
+                        return;
                     }
                 } catch (e) {
                     console.warn("[SpellService] Error listando diccionarios:", e);
                 }
-                if (root._pendingRefresh) {
-                    root._pendingRefresh = false;
-                    Qt.callLater(function() { root.refreshDicts(); });
-                }
             }
         }
-        Component.onDestruction: { running = false; }
-    }
-
-    function refreshDicts() {
-        if (typeof SpellBackend !== "undefined" && typeof SpellBackend.refreshDictionaries === "function") {
-            SpellBackend.refreshDictionaries();
-        }
-        if (listDictsProc.running) {
-            root._pendingRefresh = true;
-            return;
-        }
-        listDictsProc.running = true;
     }
 
     function refreshDictionaries() {
@@ -136,17 +129,20 @@ QtObject {
     }
 
     Component.onDestruction: {
-        for (var i = 0; i < hunspellWorkers.count; i++) {
-            var w = hunspellWorkers.objectAt(i);
-            if (w && typeof w.stopProcess === "function") {
-                w.stopProcess();
-            }
+        cancelAll();
+        releaseMemory();
+    }
+
+    function releaseMemory() {
+        cancelAll();
+        root._wordCache = ({});
+        if (typeof SpellBackend !== "undefined" && typeof SpellBackend.unloadDictionaries === "function") {
+            SpellBackend.unloadDictionaries();
         }
     }
 
-    // ── Gestión de los workers Hunspell persistentes ──────────────────────
+    // ── Gestión de idiomas efectivos (carga diferida en Spellbook) ───────
     property var _activeEffectiveLangs: []
-    property var _pendingWordQueries: []
 
     property var _spellConfigConn: Connections {
         target: (typeof SpellConfig !== "undefined") ? SpellConfig : null
@@ -167,6 +163,13 @@ QtObject {
         }
     }
 
+    property var _spellBackendConn: Connections {
+        target: (typeof SpellBackend !== "undefined") ? SpellBackend : null
+        function onBatchChecked(requestId, results) {
+            root._handleBatchChecked(requestId, results);
+        }
+    }
+
     function _resolveSingleDictPath(code) {
         if (!code) return "";
         for (var j = 0; j < root.installedDicts.length; j++) {
@@ -178,15 +181,6 @@ QtObject {
             return code;
         }
         return root.dictsDir + "/" + code;
-    }
-
-    function _resolveDictPaths(langs) {
-        if (!Array.isArray(langs) || langs.length === 0) return "";
-        var paths = [];
-        for (var i = 0; i < langs.length; i++) {
-            paths.push(_resolveSingleDictPath(langs[i]));
-        }
-        return paths.join(",");
     }
 
     function getEffectiveLanguages() {
@@ -203,167 +197,84 @@ QtObject {
         if (typeof SpellConfig !== "undefined" && !SpellConfig.enabled) {
             root._activeEffectiveLangs = [];
             root.available = false;
+            root.releaseMemory();
             return;
         }
 
         var langs = root.getEffectiveLanguages();
         if (JSON.stringify(root._activeEffectiveLangs) !== JSON.stringify(langs)) {
             root._activeEffectiveLangs = langs;
-            root._wordCache = {};
+            root._wordCache = ({});
             root.cacheRevision++;
         }
         root.available = (langs.length > 0);
-
-        if (root.available && root._pendingWordQueries.length > 0) {
-            Qt.callLater(function() {
-                var pending = root._pendingWordQueries.slice();
-                root._pendingWordQueries = [];
-                for (var p = 0; p < pending.length; p++) {
-                    root.checkWord(pending[p].word, pending[p].callback);
-                }
-            });
-        }
     }
 
     function _restartWorkers() {
-        root._wordCache = {};
+        root._wordCache = ({});
         root.cacheRevision++;
-        var savedLangs = root._activeEffectiveLangs ? root._activeEffectiveLangs.slice() : [];
-        root._activeEffectiveLangs = [];
-        Qt.callLater(function() {
-            root._activeEffectiveLangs = savedLangs;
-        });
     }
 
-    property var _hunspellWorkers: Instantiator {
-        id: hunspellWorkers
-        model: root._activeEffectiveLangs
-        delegate: Item {
-            id: workerItem
-            required property string modelData
-            required property int index
-
-            readonly property string langCode: modelData
-            readonly property string dictPath: root._resolveSingleDictPath(modelData)
-            property bool ready: false
-
-            property var queue: []
-            property var currentQuery: null
-
-            function stopProcess() {
-                if (proc.running) {
-                    proc.running = false;
+    function _buildLangSpecs(targetLangs) {
+        var effective = root._activeEffectiveLangs || [];
+        if (effective.length === 0) return [];
+        var chosen = [];
+        if (Array.isArray(targetLangs) && targetLangs.length > 0) {
+            for (var i = 0; i < effective.length; i++) {
+                if (targetLangs.indexOf(effective[i]) !== -1) {
+                    chosen.push(effective[i]);
                 }
             }
-
-            Process {
-                id: proc
-                command: [
-                    root.notasBin, "spell-pipe",
-                    "-d", workerItem.dictPath,
-                    "-p", root.personalDictPath
-                ]
-                running: workerItem.dictPath !== "" && (typeof SpellConfig === "undefined" || SpellConfig.enabled)
-                stdinEnabled: true
-
-                onStarted: {
-                    workerItem.ready = true;
-                    workerItem.pump();
-                }
-
-                onExited: {
-                    workerItem.ready = false;
-                    workerWatchdog.stop();
-                    var q = workerItem.currentQuery;
-                    workerItem.currentQuery = null;
-                    if (q && !q.cancelled && typeof q.callback === "function") {
-                        try { q.callback({ ok: true, suggestions: [] }); } catch (e) {}
-                    }
-                    while (workerItem.queue && workerItem.queue.length > 0) {
-                        var qq = workerItem.queue.shift();
-                        if (qq && !qq.cancelled && typeof qq.callback === "function") {
-                            try { qq.callback({ ok: true, suggestions: [] }); } catch (e2) {}
-                        }
-                    }
-                }
-
-                stdout: SplitParser {
-                    splitMarker: "\n\n"
-                    onRead: (chunk) => {
-                        if (!chunk || !workerItem.currentQuery) return;
-                        var parsed = SpellLogic.parseHunspellResponse(chunk);
-                        var res = parsed.length > 0 ? parsed[0] : { ok: true, suggestions: [] };
-                        var q = workerItem.currentQuery;
-                        workerItem.currentQuery = null;
-                        workerWatchdog.stop();
-                        if (q && !q.cancelled && typeof q.callback === "function") {
-                            try {
-                                q.callback(res);
-                            } catch (e) {
-                                var msg = (e && e.message) ? String(e.message) : String(e);
-                                if (msg.indexOf("null") === -1 && msg.indexOf("context") === -1) {
-                                    console.warn("[SpellService] Error en callback de worker:", e);
-                                }
-                            }
-                        }
-                        workerItem.pump();
-                    }
-                }
-
-                stderr: SplitParser {
-                    onRead: (line) => {
-                        console.warn("[SpellService worker stderr]", workerItem.langCode, line);
-                    }
-                }
+        }
+        if (chosen.length === 0) {
+            chosen = effective;
+        }
+        var specs = [];
+        for (var j = 0; j < chosen.length; j++) {
+            var code = chosen[j];
+            var p = root._resolveSingleDictPath(code);
+            if (p !== "") {
+                specs.push({ code: code, path: p });
             }
+        }
+        return specs;
+    }
 
-            Timer {
-                id: workerWatchdog
-                interval: 3500
-                repeat: false
-                onTriggered: {
-                    if (workerItem.currentQuery) {
-                        console.warn("[SpellService] Watchdog timeout en worker", workerItem.langCode, workerItem.currentQuery.word);
-                        var q = workerItem.currentQuery;
-                        workerItem.currentQuery = null;
-                        if (q && !q.cancelled && typeof q.callback === "function") {
-                            try {
-                                q.callback({ ok: true, suggestions: [] });
-                            } catch (e) {
-                                console.warn("[SpellService] Error en callback de fallback de watchdog:", e);
-                            }
-                        }
-                    }
-                    if (proc.running) {
-                        proc.running = false;
-                        Qt.callLater(function() {
-                            if (workerItem && !workerItem._isDestroyed && workerItem.dictPath !== "") proc.running = true;
-                        });
-                    }
+    function _handleBatchChecked(requestId, results) {
+        var req = root._pendingRequests[requestId];
+        if (!req) return;
+        delete root._pendingRequests[requestId];
+
+        var resObj = results || ({});
+        var words = req.words || [];
+        var langKey = req.langKey;
+        var primaryLang = req.primaryLang;
+        var outMap = {};
+
+        for (var i = 0; i < words.length; i++) {
+            var w = words[i];
+            var entry = resObj[w];
+            var finalEntry;
+            if (!entry || entry.ok) {
+                finalEntry = { ok: true, suggestions: [] };
+            } else {
+                var sugsMap = entry.sugsByLang || ({});
+                var merged = SpellLogic.mergeMultiLangSuggestions(sugsMap, w, primaryLang);
+                finalEntry = { ok: false, suggestions: merged };
+            }
+            root._wordCache[langKey + ":" + w] = finalEntry;
+            outMap[w] = finalEntry;
+        }
+
+        var q = req.q;
+        if (q && !q.cancelled && typeof q.callback === "function") {
+            try {
+                q.callback(outMap);
+            } catch (e) {
+                var msg = (e && e.message) ? String(e.message) : String(e);
+                if (msg.indexOf("null") === -1 && msg.indexOf("context") === -1) {
+                    console.warn("[SpellService] Error en callback de batch:", e);
                 }
-            }
-
-            function query(word, cb) {
-                queue.push({ word: word, callback: cb });
-                pump();
-            }
-
-            function pump() {
-                if (!ready || !proc.running || currentQuery !== null || queue.length === 0) return;
-                currentQuery = queue.shift();
-                workerWatchdog.restart();
-                try {
-                    proc.write("^" + currentQuery.word + "\n");
-                } catch (e) {
-                    console.warn("[SpellService] Error al escribir en stdin de hunspell worker:", e);
-                    workerWatchdog.stop();
-                    currentQuery = null;
-                    pump();
-                }
-            }
-
-            Component.onDestruction: {
-                stopProcess();
             }
         }
     }
@@ -396,86 +307,37 @@ QtObject {
             return;
         }
 
-        var count = hunspellWorkers.count;
-        if (count === 0) {
-            if (listDictsProc.running) {
-                root._pendingWordQueries.push({ word: w, callback: callback });
-                return;
-            }
+        var specs = root._buildLangSpecs(langsToCheck);
+        if (specs.length === 0 || typeof SpellBackend === "undefined" || typeof SpellBackend.checkWordsBatchAsync !== "function") {
             if (typeof callback === "function") callback({ ok: true, suggestions: [] });
             return;
         }
 
-        var activeWorkers = [];
-        for (var idx = 0; idx < count; idx++) {
-            var workerObj = hunspellWorkers.objectAt(idx);
-            if (workerObj && (!langsToCheck || langsToCheck.indexOf(workerObj.langCode) !== -1)) {
-                activeWorkers.push(workerObj);
-            }
-        }
-
-        // Si se filtraron diccionarios y ninguno coincide en el trabajador, fallback a todos los trabajadores
-        if (activeWorkers.length === 0) {
-            for (var fIdx = 0; fIdx < count; fIdx++) {
-                var wObj = hunspellWorkers.objectAt(fIdx);
-                if (wObj) activeWorkers.push(wObj);
-            }
-        }
-
-        if (activeWorkers.length === 0) {
-            if (typeof callback === "function") callback({ ok: true, suggestions: [] });
-            return;
-        }
-
-        var resultsByLang = {};
-        var pending = activeWorkers.length;
-
-        var onAllFinished = function() {
-            var anyOk = false;
-            for (var c in resultsByLang) {
-                if (resultsByLang[c] && resultsByLang[c].ok) {
-                    anyOk = true;
-                    break;
+        var reqId = ++root._reqSeq;
+        var primaryLang = specs[0].code || "";
+        root._pendingRequests[reqId] = {
+            words: [w],
+            langKey: langKey,
+            primaryLang: primaryLang,
+            q: {
+                cancelled: false,
+                callback: function(outMap) {
+                    if (typeof callback === "function") {
+                        callback(outMap[w] || { ok: true, suggestions: [] });
+                    }
                 }
-            }
-
-            if (anyOk) {
-                root._wordCache[cacheKey] = { ok: true, suggestions: [] };
-            } else {
-                var sugsMap = {};
-                for (var code in resultsByLang) {
-                    sugsMap[code] = (resultsByLang[code] && resultsByLang[code].suggestions) ? resultsByLang[code].suggestions : [];
-                }
-                var primaryLang = (langsToCheck && langsToCheck.length > 0) ? langsToCheck[0] : ((root._activeEffectiveLangs && root._activeEffectiveLangs.length > 0) ? root._activeEffectiveLangs[0] : "");
-                var merged = SpellLogic.mergeMultiLangSuggestions(sugsMap, w, primaryLang);
-                root._wordCache[cacheKey] = { ok: false, suggestions: merged };
-            }
-
-            if (typeof callback === "function") {
-                callback(root._wordCache[cacheKey]);
             }
         };
-
-        for (var i = 0; i < activeWorkers.length; i++) {
-            var worker = activeWorkers[i];
-            (function(wItem) {
-                wItem.query(w, function(res) {
-                    resultsByLang[wItem.langCode] = res;
-                    pending--;
-                    if (pending <= 0) {
-                        onAllFinished();
-                    }
-                });
-            })(worker);
-        }
-
-        if (pending <= 0) {
-            onAllFinished();
-        }
+        SpellBackend.checkWordsBatchAsync(reqId, specs, [w]);
     }
 
     function checkWordsBatch(words, callback, owner, options) {
         if (!Array.isArray(words) || words.length === 0) {
+            if (typeof callback === "function") callback({});
+            return;
+        }
+
+        if (typeof SpellConfig !== "undefined" && !SpellConfig.enabled) {
             if (typeof callback === "function") callback({});
             return;
         }
@@ -516,59 +378,80 @@ QtObject {
             owner: owner || null,
             callback: callback,
             cancelled: false,
-            results: {},
-            pendingCount: 0
+            results: {}
         };
         root._activeBatches.push(batch);
 
-        var checkFinished = function() {
+        var finishBatch = function() {
             if (batch.cancelled || !batch.callback) return;
-            if (batch.pendingCount <= 0) {
-                var cb = batch.callback;
-                batch.callback = null;
-                var bIdx = root._activeBatches.indexOf(batch);
-                if (bIdx !== -1) root._activeBatches.splice(bIdx, 1);
+            var cb = batch.callback;
+            batch.callback = null;
+            var bIdx = root._activeBatches.indexOf(batch);
+            if (bIdx !== -1) root._activeBatches.splice(bIdx, 1);
 
-                if (batch.owner && !root._isOwnerValid(batch.owner)) {
-                    return;
-                }
-                if (typeof cb === "function") {
-                    try {
-                        cb(batch.results);
-                    } catch (err) {
-                        var msg = (err && err.message) ? String(err.message) : String(err);
-                        if (msg.indexOf("null") === -1 && msg.indexOf("context") === -1) {
-                            console.warn("[SpellService] Error en callback de batch:", err);
-                        }
+            if (batch.owner && !root._isOwnerValid(batch.owner)) {
+                return;
+            }
+            if (typeof cb === "function") {
+                try {
+                    cb(batch.results);
+                } catch (err) {
+                    var msg = (err && err.message) ? String(err.message) : String(err);
+                    if (msg.indexOf("null") === -1 && msg.indexOf("context") === -1) {
+                        console.warn("[SpellService] Error en callback de batch:", err);
                     }
                 }
             }
         };
 
+        var missingWords = [];
         for (var j = 0; j < uniqueWords.length; j++) {
-            (function(word) {
-                if (root._sessionIgnored[word] === true) {
-                    batch.results[word] = { ok: true, suggestions: [] };
-                    return;
-                }
-                var cacheKey = langKey + ":" + word;
-                if (root._wordCache[cacheKey] !== undefined) {
-                    batch.results[word] = root._wordCache[cacheKey];
-                    return;
-                }
-
-                batch.pendingCount++;
-                root.checkWord(word, function(res) {
-                    batch.results[word] = res;
-                    batch.pendingCount--;
-                    checkFinished();
-                }, targetLangs);
-            })(uniqueWords[j]);
+            var word = uniqueWords[j];
+            if (root._sessionIgnored[word] === true) {
+                batch.results[word] = { ok: true, suggestions: [] };
+                continue;
+            }
+            var cacheKey = langKey + ":" + word;
+            if (root._wordCache[cacheKey] !== undefined) {
+                batch.results[word] = root._wordCache[cacheKey];
+                continue;
+            }
+            missingWords.push(word);
         }
 
-        if (batch.pendingCount === 0) {
-            checkFinished();
+        if (missingWords.length === 0) {
+            finishBatch();
+            return;
         }
+
+        var specs = root._buildLangSpecs(targetLangs);
+        if (specs.length === 0 || typeof SpellBackend === "undefined" || typeof SpellBackend.checkWordsBatchAsync !== "function") {
+            for (var m = 0; m < missingWords.length; m++) {
+                batch.results[missingWords[m]] = { ok: true, suggestions: [] };
+            }
+            finishBatch();
+            return;
+        }
+
+        var reqId = ++root._reqSeq;
+        var primaryLang = specs[0].code || "";
+        root._pendingRequests[reqId] = {
+            words: missingWords,
+            langKey: langKey,
+            primaryLang: primaryLang,
+            q: {
+                cancelled: false,
+                callback: function(outMap) {
+                    if (batch.cancelled) return;
+                    for (var k = 0; k < missingWords.length; k++) {
+                        var mw = missingWords[k];
+                        batch.results[mw] = outMap[mw] || { ok: true, suggestions: [] };
+                    }
+                    finishBatch();
+                }
+            }
+        };
+        SpellBackend.checkWordsBatchAsync(reqId, specs, missingWords);
     }
 
     function ignoreWord(word) {

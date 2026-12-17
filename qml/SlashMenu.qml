@@ -259,17 +259,8 @@ Item {
                                 Image {
                                     id: iconImg
                                     anchors.fill: parent
-                                    source: modelData.icon ? (Theme.iconsPath + modelData.icon) : ""
+                                    source: modelData.icon ? Theme.tintedIcon(modelData.icon, itemDelegate.isHighlighted ? Theme.accent : Theme.text) : ""
                                     sourceSize: Qt.size(22, 22)
-                                    visible: false
-                                }
-
-                                MultiEffect {
-                                    anchors.fill: iconImg
-                                    source: iconImg
-                                    colorization: 1.0
-                                    colorizationColor: itemDelegate.isHighlighted ? Theme.accent : Theme.text
-                                    visible: iconImg.status === Image.Ready
                                 }
                             }
 

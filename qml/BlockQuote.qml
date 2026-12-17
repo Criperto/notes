@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Effects
 import Notas
 import "."
 import "Inline.js" as Inline
@@ -627,17 +626,8 @@ Item {
                     Image {
                         id: calloutIconImg
                         anchors.fill: parent
-                        source: root.calloutTypeDef ? (Theme.iconsPath + root.calloutTypeDef.icon) : ""
+                        source: root.calloutTypeDef ? Theme.tintedIcon(root.calloutTypeDef.icon, root.calloutColor) : ""
                         sourceSize: Qt.size(parent.width, parent.height)
-                        visible: false
-                    }
-
-                    MultiEffect {
-                        anchors.fill: calloutIconImg
-                        source: calloutIconImg
-                        colorization: 1.0
-                        colorizationColor: root.calloutColor
-                        visible: calloutIconImg.status === Image.Ready
                     }
                 }
 
@@ -669,17 +659,12 @@ Item {
                         anchors.centerIn: parent
                         width: Math.max(10, Math.round(12 * EditorMetrics.zoom))
                         height: width
-                        source: Theme.iconsPath + "chevron-down.svg"
+                        source: Theme.tintedIcon("chevron-down.svg", root.calloutColor)
                         sourceSize: Qt.size(width, height)
                         rotation: root.effectiveFolded ? -90 : 0
                         Behavior on rotation {
                             enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
                             NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
-                        }
-                        layer.enabled: visible && !GamemodeService.gamemodeActive
-                        layer.effect: MultiEffect {
-                            colorization: 1.0
-                            colorizationColor: root.calloutColor
                         }
                     }
 
@@ -813,15 +798,13 @@ Item {
                                 anchors.centerIn: parent
                                 width: 16
                                 height: 16
-                                source: Theme.iconsPath + ((segWrap.seg && segWrap.seg.checked) ? "check-box.svg" : "check-box-outline-blank.svg")
+                                source: Theme.tintedIcon(
+                                    (segWrap.seg && segWrap.seg.checked) ? "check-box.svg" : "check-box-outline-blank.svg",
+                                    (segWrap.seg && segWrap.seg.checked) ? Theme.accent : Theme.muted
+                                )
                                 sourceSize: Qt.size(16, 16)
                                 smooth: true
                                 mipmap: true
-                                layer.enabled: visible && !GamemodeService.gamemodeActive
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: (segWrap.seg && segWrap.seg.checked) ? Theme.accent : Theme.muted
-                                }
                             }
                         }
 

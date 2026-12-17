@@ -18,7 +18,7 @@ Rectangle {
     property bool isMultiSelected: false
 
     onPreviewImgUrlChanged: {
-        previewImgValid = false;
+        _remoteImgValid = false;
     }
 
     opacity: isMorphing ? 0.0 : 1.0
@@ -138,7 +138,31 @@ Rectangle {
     readonly property var candidateImageUrls: (NotesConfig.showImagePreviews) ? PreviewLogic.getPreviewImages(root.noteData) : []
     readonly property int candidateCount: candidateImageUrls.length
     readonly property string previewImgUrl: candidateCount > 0 ? candidateImageUrls[0] : ""
-    property bool previewImgValid: false
+    property bool _remoteImgValid: false
+    readonly property string _previewImgState: {
+        if (!NotesConfig.showImagePreviews || !root.previewImgUrl) return "";
+        var base = (root.noteData && root.noteData.baseFolder) ? root.noteData.baseFolder : NotesService.notesDir;
+        return NotesService.imageStateFor(root.previewImgUrl, base);
+    }
+    readonly property bool _localImgValid: {
+        if (root._previewImgState !== "yes") return false;
+        var url = root.resolveImgSource(root.previewImgUrl);
+        if (typeof Sys !== "undefined" && typeof Sys.imageDimensions === "function") {
+            var dim = Sys.imageDimensions(url);
+            if (!dim || !dim.valid) return false;
+            var w = dim.width;
+            var h = dim.height;
+            var aspect = w / Math.max(1, h);
+            if (w >= PreviewLogic.PREVIEW_IMG_MIN_W && h >= PreviewLogic.PREVIEW_IMG_MIN_H && aspect <= PreviewLogic.PREVIEW_IMG_MAX_ASPECT) {
+                return true;
+            }
+            return root.previewImgUrl.startsWith("assets/") || root.previewImgUrl.startsWith("/");
+        }
+        return root.previewImgUrl.startsWith("assets/") || root.previewImgUrl.startsWith("/");
+    }
+    readonly property bool previewImgValid: (root._previewImgState === "yes")
+        ? root._localImgValid
+        : (root._previewImgState === "remote" ? root._remoteImgValid : false)
 
     property int currentImageIdx: 0
     property bool isLayerATop: true
@@ -146,9 +170,11 @@ Rectangle {
     onCandidateImageUrlsChanged: {
         currentImageIdx = 0;
         isLayerATop = true;
-        previewImgValid = false;
-        if (candidateCount > 0 && imgLayerA) {
-            imgLayerA.source = root.resolveImgSource(candidateImageUrls[0]);
+        _remoteImgValid = false;
+        if (imgLayerA) {
+            imgLayerA.source = (candidateCount > 0 && root.previewImgValid) ? root.resolveImgSource(candidateImageUrls[0]) : "";
+        }
+        if (imgLayerB) {
             imgLayerB.source = "";
         }
     }
@@ -221,29 +247,21 @@ Rectangle {
         visible: false
         asynchronous: true
         cache: false
-        // Solo se intenta cargar si existe (o es remota); si no, ni se pide
-        // y no hay warning "Cannot open". imageStateFor re-evalúa al completar
-        // el probe (imageProbeReady/_imageExists).
-        source: {
-            if (!NotesConfig.showImagePreviews || !root.previewImgUrl) return "";
-            var base = (root.noteData && root.noteData.baseFolder) ? root.noteData.baseFolder : NotesService.notesDir;
-            var st = NotesService.imageStateFor(root.previewImgUrl, base);
-            return (st === "yes" || st === "remote") ? root.resolveImgSource(root.previewImgUrl) : "";
-        }
+        sourceSize.width: 480
+        // Solo carga remotas; las locales se validan por cabecera vía Sys.imageDimensions sin decodificar píxeles.
+        source: (root._previewImgState === "remote") ? root.resolveImgSource(root.previewImgUrl) : ""
         onStatusChanged: {
             if (status === Image.Ready) {
                 var w = implicitWidth;
                 var h = implicitHeight;
                 var aspect = w / Math.max(1, h);
                 if (w >= PreviewLogic.PREVIEW_IMG_MIN_W && h >= PreviewLogic.PREVIEW_IMG_MIN_H && aspect <= PreviewLogic.PREVIEW_IMG_MAX_ASPECT) {
-                    root.previewImgValid = true;
-                } else if (root.previewImgUrl.startsWith("assets/") || root.previewImgUrl.startsWith("/")) {
-                    root.previewImgValid = true;
+                    root._remoteImgValid = true;
                 } else {
-                    root.previewImgValid = false;
+                    root._remoteImgValid = false;
                 }
             } else if (status === Image.Error || status === Image.Null) {
-                root.previewImgValid = false;
+                root._remoteImgValid = false;
             }
         }
     }
@@ -367,13 +385,11 @@ Rectangle {
                 Image {
                     anchors.centerIn: parent
                     width: 13; height: 13
-                    source: Theme.iconsPath + (root.isMultiSelected ? "check.svg" : "check-box-outline-blank.svg")
+                    source: Theme.tintedIcon(
+                        root.isMultiSelected ? "check.svg" : "check-box-outline-blank.svg",
+                        root.isMultiSelected ? Theme.textOn(Theme.accent) : Theme.muted
+                    )
                     sourceSize: Qt.size(13, 13)
-                    layer.enabled: visible && (!parent || (parent.visible && parent.opacity > 0.005)) && !GamemodeService.gamemodeActive
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: root.isMultiSelected ? Theme.textOn(Theme.accent) : Theme.muted
-                    }
                 }
 
                 MouseArea {
@@ -408,17 +424,11 @@ Rectangle {
                 Image {
                     anchors.centerIn: parent
                     width: 14; height: 14
-                    source: Theme.iconsPath + "push-pin.svg"
+                    source: Theme.tintedIcon(
+                        "push-pin.svg",
+                        pinMa.containsMouse ? Theme.accent : (root.noteData && root.noteData.pinned ? Theme.accent : Theme.muted)
+                    )
                     sourceSize: Qt.size(14, 14)
-                    layer.enabled: visible && (!parent || (parent.visible && parent.opacity > 0.005)) && !GamemodeService.gamemodeActive
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: pinMa.containsMouse ? Theme.accent : (root.noteData && root.noteData.pinned ? Theme.accent : Theme.muted)
-                        Behavior on colorizationColor {
-                            enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
-                            ColorAnimation { duration: 140 }
-                        }
-                    }
                 }
 
                 MouseArea {
@@ -522,7 +532,7 @@ Rectangle {
                 id: imgLayerA
                 anchors.fill: parent
                 source: (root.candidateCount > 0 && root.previewImgValid) ? root.resolveImgSource(root.candidateImageUrls[0]) : ""
-                sourceSize.width: 600
+                sourceSize.width: 480
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
                 opacity: root.isLayerATop ? 1.0 : 0.0
@@ -536,7 +546,7 @@ Rectangle {
             Image {
                 id: imgLayerB
                 anchors.fill: parent
-                sourceSize.width: 600
+                sourceSize.width: 480
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
                 opacity: root.isLayerATop ? 0.0 : 1.0
@@ -641,17 +651,8 @@ Rectangle {
                 Image {
                     anchors.centerIn: parent
                     width: 12; height: 12
-                    source: Theme.iconsPath + "delete.svg"
+                    source: Theme.tintedIcon("delete.svg", delMa.containsMouse ? Theme.danger : Theme.muted)
                     sourceSize: Qt.size(12, 12)
-                    layer.enabled: visible && (!parent || (parent.visible && parent.opacity > 0.005)) && !GamemodeService.gamemodeActive
-                    layer.effect: MultiEffect {
-                        colorization: 1.0
-                        colorizationColor: delMa.containsMouse ? Theme.danger : Theme.muted
-                        Behavior on colorizationColor {
-                            enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
-                            ColorAnimation { duration: 140 }
-                        }
-                    }
                 }
 
                 MouseArea {

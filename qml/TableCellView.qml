@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Effects
 import Notas
 import "."
 import "Inline.js" as Inline
@@ -405,13 +404,8 @@ Item {
                             Image {
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 width: 18; height: 18
-                                source: Theme.iconsPath + "broken-image.svg"
+                                source: Theme.tintedIcon("broken-image.svg", Theme.danger)
                                 sourceSize: Qt.size(18, 18)
-                                layer.enabled: visible && !GamemodeService.gamemodeActive
-                                layer.effect: MultiEffect {
-                                    colorization: 1.0
-                                    colorizationColor: Theme.danger
-                                }
                             }
 
                             Text {

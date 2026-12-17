@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Effects
 import Notas
 import "."
 import "PreviewLogic.js" as PreviewLogic
@@ -273,7 +272,9 @@ Item {
                     return false;
                 }
 
+                readonly property bool isGif: Boolean(modelData && modelData.src && /\.gif([?#].*)?$/i.test(modelData.src))
                 readonly property var _headerDim: root._probeImageDimensions(modelData ? modelData.src : "")
+                readonly property int _decodeCapW: (_headerDim && _headerDim.w > 1400 && !isGif) ? 1400 : 0
                 readonly property real availW: (root.width > 0) ? root.width : (parent ? parent.width : 400)
                 readonly property real zoomFactor: (typeof EditorMetrics !== "undefined" && EditorMetrics.zoom) ? EditorMetrics.zoom : 1.0
                 readonly property real maxH: Math.round(560 * zoomFactor)
@@ -282,13 +283,13 @@ Item {
                 readonly property real activeDragWidth: isActivelyDragging ? root._dragImgWidth : -1
                 readonly property real effectiveMaxH: (isActivelyDragging || obsidianWidth > 0) ? Math.max(maxH, Math.round(availW * 1.85)) : maxH
                 readonly property real naturalW: {
-                    if (imgItem.implicitWidth > 0) return imgItem.implicitWidth;
                     if (_headerDim && _headerDim.w > 0) return _headerDim.w;
+                    if (imgItem.implicitWidth > 0) return imgItem.implicitWidth;
                     return 0;
                 }
                 readonly property real naturalH: {
-                    if (imgItem.implicitHeight > 0) return imgItem.implicitHeight;
                     if (_headerDim && _headerDim.h > 0) return _headerDim.h;
+                    if (imgItem.implicitHeight > 0) return imgItem.implicitHeight;
                     return 0;
                 }
 
@@ -351,14 +352,17 @@ Item {
                         asynchronous: true
                         cache: false
                         fillMode: Image.PreserveAspectFit
+                        sourceSize.width: imgCard._decodeCapW
                         playing: Theme.animationsEnabled && !GamemodeService.gamemodeActive && root.visible && root.inViewportChunk && Qt.application.active
                         paused: GamemodeService.gamemodeActive || !playing
                         source: imgCard.loadable ? root.resolveSource(modelData.src) : ""
 
                         onStatusChanged: {
                             if (status === Image.Ready && implicitWidth > 0 && implicitHeight > 0) {
+                                var storeW = (imgCard._headerDim && imgCard._headerDim.w > 0) ? imgCard._headerDim.w : implicitWidth;
+                                var storeH = (imgCard._headerDim && imgCard._headerDim.h > 0) ? imgCard._headerDim.h : implicitHeight;
                                 if (root.editor && typeof root.editor._storeImageDimension === "function") {
-                                    root.editor._storeImageDimension(modelData.src, implicitWidth, implicitHeight);
+                                    root.editor._storeImageDimension(modelData.src, storeW, storeH);
                                 }
                             }
                         }
@@ -374,13 +378,8 @@ Item {
                         Image {
                             anchors.horizontalCenter: parent.horizontalCenter
                             width: 24; height: 24
-                            source: Theme.iconsPath + "broken-image.svg"
+                            source: Theme.tintedIcon("broken-image.svg", Theme.danger)
                             sourceSize: Qt.size(24, 24)
-                            layer.enabled: visible && !GamemodeService.gamemodeActive
-                            layer.effect: MultiEffect {
-                                colorization: 1.0
-                                colorizationColor: Theme.danger
-                            }
                         }
 
                         Text {
