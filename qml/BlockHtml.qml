@@ -35,6 +35,9 @@ Rectangle {
     property var _activePreviewTextEdit: null
     property string _activePreviewUnitId: ""
     property bool _syncingModel: false
+    property int _pendingEditCursor: -1
+    property var _pendingEditSelection: null
+    readonly property var editInput: (editLoader && editLoader.item) ? editLoader.item.editInput : null
 
     readonly property var _parserOpts: ({
         lightMode: Boolean(Theme.lightMode),
@@ -131,7 +134,7 @@ Rectangle {
 
     implicitWidth: parent ? parent.width : 400
     implicitHeight: root.isEditing
-        ? (headerRow.height + Math.max(24, previewCol.implicitHeight) + editInput.paintedHeight + templatesScroll.height + 72)
+        ? (headerRow.height + Math.max(24, previewCol.implicitHeight) + (editLoader.item ? editLoader.item.editHeight : 114) + 52)
         : Math.max(24, previewCol.implicitHeight + (root.isSelected ? 12 : 4))
 
     radius: 10
@@ -167,7 +170,10 @@ Rectangle {
     }
 
     function selectRange(start, end) {
-        if (!editInput) return;
+        if (!editInput) {
+            _pendingEditSelection = { start: start, end: end };
+            return;
+        }
         _syncTextFromModel();
         var s = Math.max(0, Math.min(editInput.length, Math.min(start, end)));
         var e = Math.max(0, Math.min(editInput.length, Math.max(start, end)));
@@ -175,7 +181,10 @@ Rectangle {
     }
 
     function selectAllText() {
-        if (!editInput) return;
+        if (!editInput) {
+            _pendingEditSelection = { all: true };
+            return;
+        }
         _syncTextFromModel();
         editInput.selectAll();
     }
@@ -249,6 +258,7 @@ Rectangle {
 
     function focusInput(cursorPos) {
         if (!root.isEditing && root.editor && root.blockData) {
+            _pendingEditCursor = (typeof cursorPos === "number" && cursorPos >= 0) ? cursorPos : -1;
             root.editor.requestEditBlock(root.blockData.bid, cursorPos);
             return;
         }
@@ -261,6 +271,8 @@ Rectangle {
             } else {
                 editInput.cursorPosition = editInput.text.length;
             }
+        } else {
+            _pendingEditCursor = (typeof cursorPos === "number" && cursorPos >= 0) ? cursorPos : -1;
         }
     }
 
@@ -763,10 +775,18 @@ Rectangle {
                                     return NotesService.imageStateFor(imgSrc, root.baseFolder);
                                 }
                                 readonly property bool loadable: imgState === "yes" || imgState === "remote"
+                                readonly property bool isAnimated: /\.gif($|[?#])|\.webp($|[?#])/i.test(imgSrc)
                                 readonly property string localPath: ImageProbe.resolveLocal(root.baseFolder, imgSrc)
                                 readonly property string fileUrl: ImageProbe.toFileUrl(root.baseFolder, imgSrc)
-                                readonly property real natW: animImg.implicitWidth > 0 ? animImg.implicitWidth : (reqW > 0 ? reqW : 240)
-                                readonly property real natH: animImg.implicitHeight > 0 ? animImg.implicitHeight : (reqH > 0 ? reqH : 40)
+                                readonly property int maxRetries: 2
+                                property int retryCount: 0
+                                property bool _retryBlank: false
+                                readonly property bool _shouldLoad: loadable && root.inViewportChunk && !_retryBlank
+                                readonly property var activeImg: isAnimated ? animImgLoader.item : staticImg
+                                readonly property int imgStatus: activeImg ? activeImg.status : Image.Null
+                                readonly property bool isError: loadable && imgStatus === Image.Error && !retryTimer.running && !retryRestoreTimer.running
+                                readonly property real natW: (activeImg && activeImg.implicitWidth > 0) ? activeImg.implicitWidth : (reqW > 0 ? reqW : 240)
+                                readonly property real natH: (activeImg && activeImg.implicitHeight > 0) ? activeImg.implicitHeight : (reqH > 0 ? reqH : 40)
                                 readonly property bool isBadge: PreviewLogic.isBadgeLike(imgSrc, imgAlt) || (natH > 0 && natH <= 38 && reqW === 0)
                                 readonly property real targetW: {
                                     var z = EditorMetrics.zoom || 1.0;
@@ -781,58 +801,180 @@ Rectangle {
                                     if (natW > 0 && natH > 0) return Math.max(12, Math.round(targetW * (natH / natW)));
                                     return 32;
                                 }
+                                readonly property int decodeCapW: Math.min(1920, Math.max(64, Math.round(targetW * ((Screen.devicePixelRatio && Screen.devicePixelRatio > 0) ? Screen.devicePixelRatio : 1))))
+
+                                function scheduleRetry() {
+                                    if (root._isDestroyed || hImgItem.imgState !== "remote") return;
+                                    if (hImgItem.retryCount >= hImgItem.maxRetries) return;
+                                    var delayMs = (hImgItem.retryCount === 0) ? 600 : 1800;
+                                    hImgItem.retryCount++;
+                                    retryTimer.interval = delayMs;
+                                    retryTimer.restart();
+                                }
+
+                                function manualRetry() {
+                                    if (root._isDestroyed || !hImgItem.loadable) return;
+                                    hImgItem.retryCount = 0;
+                                    hImgItem._retryBlank = true;
+                                    retryRestoreTimer.restart();
+                                }
+
+                                Connections {
+                                    target: root
+                                    function onInViewportChunkChanged() {
+                                        if (root.inViewportChunk && hImgItem.imgState === "remote" && hImgItem.imgStatus === Image.Error) {
+                                            hImgItem.retryCount = 0;
+                                            hImgItem.scheduleRetry();
+                                        }
+                                    }
+                                }
+
+                                Timer {
+                                    id: retryTimer
+                                    interval: 600
+                                    repeat: false
+                                    onTriggered: {
+                                        if (root._isDestroyed || !root.inViewportChunk) return;
+                                        hImgItem._retryBlank = true;
+                                        retryRestoreTimer.restart();
+                                    }
+                                }
+
+                                Timer {
+                                    id: retryRestoreTimer
+                                    interval: 16
+                                    repeat: false
+                                    onTriggered: {
+                                        if (!root._isDestroyed) hImgItem._retryBlank = false;
+                                    }
+                                }
 
                                 width: targetW
                                 height: targetH
                                 onWidthChanged: flowLayout.syncFlowWidth()
                                 Component.onCompleted: flowLayout.syncFlowWidth()
 
-                                AnimatedImage {
-                                    id: animImg
+                                // Imagen liviana para formatos estáticos (JPEG/PNG) — ahorra RAM y decodificación
+                                Image {
+                                    id: staticImg
                                     anchors.fill: parent
+                                    visible: !hImgItem.isAnimated
                                     asynchronous: true
-                                    cache: true
+                                    cache: false
                                     fillMode: Image.PreserveAspectFit
-                                    playing: Theme.animationsEnabled && !GamemodeService.gamemodeActive && root.visible && Qt.application.active
-                                    paused: GamemodeService.gamemodeActive || !playing
-                                    source: hImgItem.loadable ? hImgItem.fileUrl : ""
+                                    sourceSize.width: hImgItem.decodeCapW
+                                    source: (!hImgItem.isAnimated && hImgItem._shouldLoad) ? hImgItem.fileUrl : ""
                                     onStatusChanged: {
-                                        if (status === Image.Ready && implicitWidth > 0 && implicitHeight > 0 && root.editor && typeof root.editor._storeImageDimension === "function") {
-                                            root.editor._storeImageDimension(hImgItem.imgSrc, implicitWidth, implicitHeight);
+                                        if (status === Image.Ready && implicitWidth > 0 && implicitHeight > 0) {
+                                            hImgItem.retryCount = 0;
+                                            if (root.editor && typeof root.editor._storeImageDimension === "function") {
+                                                root.editor._storeImageDimension(hImgItem.imgSrc, implicitWidth, implicitHeight);
+                                            }
+                                        } else if (status === Image.Error && root.inViewportChunk && hImgItem.imgState === "remote" && !hImgItem._retryBlank) {
+                                            hImgItem.scheduleRetry();
+                                        }
+                                    }
+                                }
+
+                                // AnimatedImage cargado bajo demanda solo para GIF / WebP
+                                Loader {
+                                    id: animImgLoader
+                                    anchors.fill: parent
+                                    active: hImgItem.isAnimated
+                                    sourceComponent: Component {
+                                        AnimatedImage {
+                                            anchors.fill: parent
+                                            asynchronous: true
+                                            cache: false
+                                            fillMode: Image.PreserveAspectFit
+                                            sourceSize.width: hImgItem.decodeCapW
+                                            playing: Theme.animationsEnabled && !GamemodeService.gamemodeActive && root.visible && root.inViewportChunk && Qt.application.active
+                                            paused: GamemodeService.gamemodeActive || !playing
+                                            source: hImgItem._shouldLoad ? hImgItem.fileUrl : ""
+                                            onStatusChanged: {
+                                                if (status === Image.Ready && implicitWidth > 0 && implicitHeight > 0) {
+                                                    hImgItem.retryCount = 0;
+                                                    if (root.editor && typeof root.editor._storeImageDimension === "function") {
+                                                        root.editor._storeImageDimension(hImgItem.imgSrc, implicitWidth, implicitHeight);
+                                                    }
+                                                } else if (status === Image.Error && root.inViewportChunk && hImgItem.imgState === "remote" && !hImgItem._retryBlank) {
+                                                    hImgItem.scheduleRetry();
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Placeholder interactivo en error para permitir reintento manual con clic
+                                Rectangle {
+                                    anchors.fill: parent
+                                    visible: hImgItem.isError
+                                    radius: 6
+                                    color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.04)
+                                    border.width: 1
+                                    border.color: Qt.rgba(Theme.danger.r, Theme.danger.g, Theme.danger.b, 0.25)
+
+                                    Column {
+                                        anchors.centerIn: parent
+                                        spacing: 4
+                                        width: Math.max(24, parent.width - 12)
+
+                                        Image {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            width: 22; height: 22
+                                            source: Theme.tintedIcon("broken-image.svg", Theme.danger)
+                                            sourceSize: Qt.size(22, 22)
+                                        }
+
+                                        Text {
+                                            width: parent.width
+                                            visible: hImgItem.targetH >= 56
+                                            horizontalAlignment: Text.AlignHCenter
+                                            wrapMode: Text.Wrap
+                                            text: I18n.t("notes.image_load_error", "No se pudo cargar la imagen")
+                                            color: Theme.muted
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: EditorMetrics.caption
                                         }
                                     }
                                 }
 
                                 HoverHandler {
                                     id: hImgHover
-                                    enabled: hImgItem.loadable && animImg.status === Image.Ready && !hImgItem.isBadge
+                                    enabled: hImgItem.loadable && hImgItem.imgStatus === Image.Ready && !hImgItem.isBadge
                                 }
 
                                 MouseArea {
                                     anchors.fill: parent
                                     acceptedButtons: Qt.LeftButton
-                                    cursorShape: (hImgItem.imgLink !== "" || !hImgItem.isBadge) ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    cursorShape: (hImgItem.isError || hImgItem.imgLink !== "" || !hImgItem.isBadge) ? Qt.PointingHandCursor : Qt.ArrowCursor
                                     onClicked: {
+                                        if (hImgItem.isError) {
+                                            hImgItem.manualRetry();
+                                            return;
+                                        }
                                         if (hImgItem.imgLink !== "" && root.editor && typeof root.editor.handleLink === "function") {
                                             root.editor.handleLink(hImgItem.imgLink);
                                             return;
                                         }
-                                        if (animImg.status === Image.Ready && !hImgItem.isBadge && root.editor && typeof root.editor.openImageZoom === "function") {
-                                            root.editor.openImageZoom(animImg.source.toString(), hImgItem, hImgItem.natW, hImgItem.natH);
+                                        if (hImgItem.activeImg && hImgItem.imgStatus === Image.Ready && !hImgItem.isBadge && root.editor && typeof root.editor.openImageZoom === "function") {
+                                            root.editor.openImageZoom(hImgItem.activeImg.source.toString(), hImgItem, hImgItem.natW, hImgItem.natH);
                                         }
                                     }
                                 }
 
                                 ImageCopyButton {
                                     z: 10
-                                    available: hImgItem.loadable && animImg.status === Image.Ready && !hImgItem.isBadge
+                                    available: hImgItem.loadable && hImgItem.imgStatus === Image.Ready && !hImgItem.isBadge
                                     showZoomButton: true
                                     hoveredOutside: hImgHover.hovered
+                                    triggerItem: hImgItem
+                                    boundsItem: root.editor
                                     localPath: hImgItem.localPath
-                                    targetImageItem: animImg
+                                    targetImageItem: hImgItem.activeImg
                                     onZoomRequested: {
-                                        if (root.editor && typeof root.editor.openImageZoom === "function") {
-                                            root.editor.openImageZoom(animImg.source.toString(), hImgItem, hImgItem.natW, hImgItem.natH);
+                                        if (hImgItem.activeImg && root.editor && typeof root.editor.openImageZoom === "function") {
+                                            root.editor.openImageZoom(hImgItem.activeImg.source.toString(), hImgItem, hImgItem.natW, hImgItem.natH);
                                         }
                                     }
                                 }
@@ -1299,164 +1441,207 @@ Rectangle {
             }
         }
 
-        // Editor de código HTML / CSS (solo al editar el bloque)
-        Rectangle {
-            id: editContainer
-            visible: root.isEditing
+        // Editor de código HTML / CSS y chips de plantillas cargados bajo demanda solo al editar
+        Loader {
+            id: editLoader
             width: parent.width
-            implicitHeight: Math.max(76, editInput.paintedHeight + 20)
-            radius: 8
-            color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.35)
-            border.color: editInput.activeFocus ? Theme.accent : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.12)
-            border.width: 1
+            active: root.isEditing
+            visible: root.isEditing
+            sourceComponent: editSectionComp
+        }
+    }
 
-            TextEdit {
-                id: editInput
-                anchors.left: parent.left; anchors.right: parent.right
-                anchors.top: parent.top; anchors.margins: 10
-                persistentSelection: true
-                Keys.onShortcutOverride: (event) => { if ((!root.editor || !root.editor.readOnly) && (event.matches(StandardKey.Undo) || event.matches(StandardKey.Redo))) event.accepted = true; }
-                overwriteMode: root.editor ? root.editor.overwriteMode : false
-                readOnly: root.isReadOnly
-                cursorVisible: activeFocus && root.isEditing && !root.isReadOnly
-                textFormat: TextEdit.PlainText
-                color: Theme.text
-                selectionColor: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.35)
-                selectedTextColor: Theme.text
-                font.family: Theme.fontFamilyMonospace || "monospace"
-                font.pixelSize: EditorMetrics.fs(Theme.fontSizeCaption + 1)
-                wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
-                selectByMouse: true
-                activeFocusOnTab: false
-                CustomTextCursor {}
+    Component {
+        id: editSectionComp
+        Column {
+            id: editCol
+            width: parent ? parent.width : 400
+            spacing: 10
+            readonly property alias editInput: innerEditInput
+            readonly property real editHeight: editContainer.implicitHeight + (templatesScroll.visible ? (templatesScroll.height + 10) : 0)
 
-                CodeSyntaxHighlighter {
-                    textDocument: editInput.textDocument
-                    language: "html"
-                    enabled: root.isEditing
-                    keywordColor: Theme.ensureSyntaxColor(Theme.color5)
-                    stringColor: Theme.ensureSyntaxColor(Theme.color2)
-                    commentColor: Theme.muted
-                    numberColor: Theme.ensureSyntaxColor(Theme.color3)
-                    typeColor: Theme.ensureSyntaxColor(Theme.color4)
-                    functionColor: Theme.ensureSyntaxColor(Theme.color6)
-                    operatorColor: Theme.ensureSyntaxColor(Theme.accent)
-                }
-
-                onTextChanged: {
-                    if (root._syncingModel || root.isReadOnly) return;
-                    if (root.isEditing && root.editor && root.blockData) {
-                        root.editor.onBlockRawChanged(root.blockData.bid, Inline.plainText(editInput));
+            Component.onCompleted: {
+                root._syncTextFromModel();
+                var ed = innerEditInput;
+                if (!ed) return;
+                if (root._pendingEditSelection) {
+                    var sel = root._pendingEditSelection;
+                    root._pendingEditSelection = null;
+                    if (sel.all) {
+                        ed.selectAll();
+                    } else {
+                        var s = Math.max(0, Math.min(ed.length, Math.min(sel.start, sel.end)));
+                        var e = Math.max(0, Math.min(ed.length, Math.max(sel.start, sel.end)));
+                        ed.select(s, e);
                     }
                 }
-
-                Keys.onTabPressed: (event) => {
-                    if (root.isReadOnly) { event.accepted = true; return; }
-                    if (editInput.selectionStart !== editInput.selectionEnd) {
-                        editInput.remove(editInput.selectionStart, editInput.selectionEnd);
+                if (root.isEditing) {
+                    ed.forceActiveFocus();
+                    if (root._pendingEditCursor >= 0) {
+                        ed.cursorPosition = Math.min(ed.length, root._pendingEditCursor);
+                        root._pendingEditCursor = -1;
+                    } else if (ed.selectionStart === ed.selectionEnd) {
+                        ed.cursorPosition = ed.length;
                     }
-                    var p = editInput.cursorPosition;
-                    editInput.insert(p, "  ");
-                    editInput.cursorPosition = p + 2;
-                    event.accepted = true;
                 }
+            }
 
-                Keys.onReturnPressed: (event) => {
-                    if (event.modifiers & Qt.ControlModifier) {
-                        if (root.editor) root.editor.confirmActiveBlock();
+            Rectangle {
+                id: editContainer
+                width: parent.width
+                implicitHeight: Math.max(76, innerEditInput.paintedHeight + 20)
+                radius: 8
+                color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.35)
+                border.color: innerEditInput.activeFocus ? Theme.accent : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.12)
+                border.width: 1
+
+                TextEdit {
+                    id: innerEditInput
+                    anchors.left: parent.left; anchors.right: parent.right
+                    anchors.top: parent.top; anchors.margins: 10
+                    persistentSelection: true
+                    Keys.onShortcutOverride: (event) => { if ((!root.editor || !root.editor.readOnly) && (event.matches(StandardKey.Undo) || event.matches(StandardKey.Redo))) event.accepted = true; }
+                    overwriteMode: root.editor ? root.editor.overwriteMode : false
+                    readOnly: root.isReadOnly
+                    cursorVisible: activeFocus && root.isEditing && !root.isReadOnly
+                    textFormat: TextEdit.PlainText
+                    color: Theme.text
+                    selectionColor: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.35)
+                    selectedTextColor: Theme.text
+                    font.family: Theme.fontFamilyMonospace || "monospace"
+                    font.pixelSize: EditorMetrics.fs(Theme.fontSizeCaption + 1)
+                    wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
+                    selectByMouse: true
+                    activeFocusOnTab: false
+                    CustomTextCursor {}
+
+                    CodeSyntaxHighlighter {
+                        textDocument: innerEditInput.textDocument
+                        language: "html"
+                        enabled: root.isEditing
+                        keywordColor: Theme.ensureSyntaxColor(Theme.color5)
+                        stringColor: Theme.ensureSyntaxColor(Theme.color2)
+                        commentColor: Theme.muted
+                        numberColor: Theme.ensureSyntaxColor(Theme.color3)
+                        typeColor: Theme.ensureSyntaxColor(Theme.color4)
+                        functionColor: Theme.ensureSyntaxColor(Theme.color6)
+                        operatorColor: Theme.ensureSyntaxColor(Theme.accent)
+                    }
+
+                    onTextChanged: {
+                        if (root._syncingModel || root.isReadOnly) return;
+                        if (root.isEditing && root.editor && root.blockData) {
+                            root.editor.onBlockRawChanged(root.blockData.bid, Inline.plainText(innerEditInput));
+                        }
+                    }
+
+                    Keys.onTabPressed: (event) => {
+                        if (root.isReadOnly) { event.accepted = true; return; }
+                        if (innerEditInput.selectionStart !== innerEditInput.selectionEnd) {
+                            innerEditInput.remove(innerEditInput.selectionStart, innerEditInput.selectionEnd);
+                        }
+                        var p = innerEditInput.cursorPosition;
+                        innerEditInput.insert(p, "  ");
+                        innerEditInput.cursorPosition = p + 2;
                         event.accepted = true;
-                        return;
                     }
-                    event.accepted = false;
-                }
 
-                Keys.onEscapePressed: (event) => {
-                    if (root.editor) {
-                        root.editor.confirmActiveBlock();
-                        event.accepted = true;
-                    }
-                }
-
-                Keys.onPressed: (event) => {
-                    if (event.key === Qt.Key_Backspace && editInput.cursorPosition === 0 && editInput.selectionStart === editInput.selectionEnd) {
-                        if (root.editor && root.blockData) {
-                            root.editor.handleBlockBackspaceAtStart(root.blockData.bid);
+                    Keys.onReturnPressed: (event) => {
+                        if (event.modifiers & Qt.ControlModifier) {
+                            if (root.editor) root.editor.confirmActiveBlock();
                             event.accepted = true;
                             return;
                         }
+                        event.accepted = false;
                     }
-                    if ((event.modifiers & Qt.ControlModifier) && !event.isAutoRepeat) {
-                        if (event.key === Qt.Key_Z && !(event.modifiers & Qt.ShiftModifier)) {
-                            if (root.editor && typeof root.editor.undo === "function") { root.editor.undo(); event.accepted = true; return; }
-                        } else if (event.key === Qt.Key_Y || (event.key === Qt.Key_Z && (event.modifiers & Qt.ShiftModifier))) {
-                            if (root.editor && typeof root.editor.redo === "function") { root.editor.redo(); event.accepted = true; return; }
+
+                    Keys.onEscapePressed: (event) => {
+                        if (root.editor) {
+                            root.editor.confirmActiveBlock();
+                            event.accepted = true;
                         }
                     }
-                }
 
-                MouseArea {
-                    anchors.fill: parent
-                    acceptedButtons: Qt.RightButton
-                    propagateComposedEvents: true
-                    onClicked: (mouse) => {
-                        if (mouse.button === Qt.RightButton && root.editor && root.editor.contextMenu) {
-                            editInput.forceActiveFocus();
-                            root.editor.contextMenu.open(editInput);
+                    Keys.onPressed: (event) => {
+                        if (event.key === Qt.Key_Backspace && innerEditInput.cursorPosition === 0 && innerEditInput.selectionStart === innerEditInput.selectionEnd) {
+                            if (root.editor && root.blockData) {
+                                root.editor.handleBlockBackspaceAtStart(root.blockData.bid);
+                                event.accepted = true;
+                                return;
+                            }
+                        }
+                        if ((event.modifiers & Qt.ControlModifier) && !event.isAutoRepeat) {
+                            if (event.key === Qt.Key_Z && !(event.modifiers & Qt.ShiftModifier)) {
+                                if (root.editor && typeof root.editor.undo === "function") { root.editor.undo(); event.accepted = true; return; }
+                            } else if (event.key === Qt.Key_Y || (event.key === Qt.Key_Z && (event.modifiers & Qt.ShiftModifier))) {
+                                if (root.editor && typeof root.editor.redo === "function") { root.editor.redo(); event.accepted = true; return; }
+                            }
+                        }
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.RightButton
+                        propagateComposedEvents: true
+                        onClicked: (mouse) => {
+                            if (mouse.button === Qt.RightButton && root.editor && root.editor.contextMenu) {
+                                innerEditInput.forceActiveFocus();
+                                root.editor.contextMenu.open(innerEditInput);
+                            }
                         }
                     }
                 }
             }
-        }
 
-        // Chips de inserción rápida de plantillas HTML/CSS (estilo BlockMath)
-        Flickable {
-            id: templatesScroll
-            visible: root.isEditing && !root.isReadOnly
-            width: parent.width
-            height: 28
-            contentWidth: tplRow.implicitWidth
-            clip: true
-            flickableDirection: Flickable.HorizontalFlick
+            Flickable {
+                id: templatesScroll
+                visible: root.isEditing && !root.isReadOnly
+                width: parent.width
+                height: 28
+                contentWidth: tplRow.implicitWidth
+                clip: true
+                flickableDirection: Flickable.HorizontalFlick
 
-            Row {
-                id: tplRow
-                spacing: 6
-                Repeater {
-                    model: HtmlTemplates.getTemplateList()
-                    delegate: Rectangle {
-                        height: 26
-                        width: chipRow.implicitWidth + 14
-                        radius: 6
-                        color: chipMa.containsMouse ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.16)
-                                                    : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.06)
-                        border.color: chipMa.containsMouse ? Theme.accent : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.10)
-                        border.width: 1
+                Row {
+                    id: tplRow
+                    spacing: 6
+                    Repeater {
+                        model: HtmlTemplates.getTemplateList()
+                        delegate: Rectangle {
+                            height: 26
+                            width: chipRow.implicitWidth + 14
+                            radius: 6
+                            color: chipMa.containsMouse ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.16)
+                                                        : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.06)
+                            border.color: chipMa.containsMouse ? Theme.accent : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.10)
+                            border.width: 1
 
-                        RowLayout {
-                            id: chipRow
-                            anchors.centerIn: parent
-                            spacing: 4
-                            Text {
-                                text: I18n.t(modelData.labelKey, modelData.defaultLabel)
-                                color: chipMa.containsMouse ? Theme.accent : Theme.text
-                                font.family: Theme.fontFamily
-                                font.pixelSize: EditorMetrics.fs(Theme.fontSizeCaption - 1)
+                            RowLayout {
+                                id: chipRow
+                                anchors.centerIn: parent
+                                spacing: 4
+                                Text {
+                                    text: I18n.t(modelData.labelKey, modelData.defaultLabel)
+                                    color: chipMa.containsMouse ? Theme.accent : Theme.text
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: EditorMetrics.fs(Theme.fontSizeCaption - 1)
+                                }
                             }
-                        }
 
-                        MouseArea {
-                            id: chipMa
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                var tpl = HtmlTemplates.getTemplate(modelData.id);
-                                if (editInput) {
-                                    editInput.forceActiveFocus();
-                                    if (editInput.length === 0 || editInput.text.trim() === "") {
-                                        editInput.text = tpl;
-                                    } else {
-                                        editInput.insert(editInput.cursorPosition, "\n" + tpl);
+                            MouseArea {
+                                id: chipMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    var tpl = HtmlTemplates.getTemplate(modelData.id);
+                                    if (innerEditInput) {
+                                        innerEditInput.forceActiveFocus();
+                                        if (innerEditInput.length === 0 || innerEditInput.text.trim() === "") {
+                                            innerEditInput.text = tpl;
+                                        } else {
+                                            innerEditInput.insert(innerEditInput.cursorPosition, "\n" + tpl);
+                                        }
                                     }
                                 }
                             }
@@ -1465,6 +1650,12 @@ Rectangle {
                 }
             }
         }
+    }
+
+    Timer {
+        id: hoverEditGrace
+        interval: 180
+        repeat: false
     }
 
     // Pill flotante discreta para editar bloque HTML cuando se pasa el mouse en modo edición
@@ -1478,10 +1669,17 @@ Rectangle {
         height: 24
         radius: 6
         z: 15
-        opacity: (blockHover.hovered || hoverEditMa.containsMouse) ? 0.92 : 0.0
+        opacity: (blockHover.hovered || hoverEditMa.containsMouse || hoverEditGrace.running) ? 0.92 : 0.0
         color: hoverEditMa.containsMouse ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.25) : Qt.rgba(Theme.surface.r, Theme.surface.g, Theme.surface.b, 0.85)
         border.color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.14)
         border.width: 1
+
+        Connections {
+            target: blockHover
+            function onHoveredChanged() {
+                if (!blockHover.hovered) hoverEditGrace.restart();
+            }
+        }
 
         Behavior on opacity {
             enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive

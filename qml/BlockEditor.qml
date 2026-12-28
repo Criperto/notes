@@ -19,6 +19,7 @@ import "ImageProbe.js" as ImageProbe
 import "HtmlStyleParser.js" as HtmlStyleParser
 import "HtmlTemplates.js" as HtmlTemplates
 import "RangeOps.js" as RangeOps
+import "HoverIntent.js" as HoverIntent
 
 Flickable {
     id: root
@@ -30,6 +31,7 @@ Flickable {
     signal editorInputActivated()
 
     property bool _isDestroyed: false
+    property bool _loadingDocument: false
     property var collapsedHeadingBids: ({})
     property var hiddenBlockBids: ({})
 
@@ -456,18 +458,37 @@ Flickable {
         var endIdx = total - 1;
         var foundStart = false;
 
-        for (var i = 0; i < total; i++) {
-            var ldr = blocksRepeater.itemAt(i);
-            if (!ldr) continue;
-            var ldrBottom = blocksColumn.y + ldr.y + ldr.height;
-            if (!foundStart && ldrBottom >= topY) {
-                startIdx = Math.max(0, i - 6);
-                foundStart = true;
+        // Búsqueda binaria O(log N) aprovechando que ldr.y es monotónico en blocksColumn
+        var lo = 0;
+        var hi = total - 1;
+        var firstHit = -1;
+        while (lo <= hi) {
+            var mid = (lo + hi) >> 1;
+            var midLdr = blocksRepeater.itemAt(mid);
+            if (!midLdr) {
+                lo = mid + 1;
+                continue;
             }
-            var ldrTop = blocksColumn.y + ldr.y;
-            if (foundStart && ldrTop > bottomY) {
-                endIdx = Math.min(total - 1, i + 6);
-                break;
+            var midBottom = blocksColumn.y + midLdr.y + midLdr.height;
+            if (midBottom >= topY) {
+                firstHit = mid;
+                hi = mid - 1;
+            } else {
+                lo = mid + 1;
+            }
+        }
+
+        if (firstHit !== -1) {
+            startIdx = Math.max(0, firstHit - 6);
+            foundStart = true;
+            for (var i = firstHit; i < total; i++) {
+                var ldr = blocksRepeater.itemAt(i);
+                if (!ldr) continue;
+                var ldrTop = blocksColumn.y + ldr.y;
+                if (ldrTop > bottomY) {
+                    endIdx = Math.min(total - 1, i + 6);
+                    break;
+                }
             }
         }
 
@@ -2443,21 +2464,26 @@ Flickable {
         root.contentY = 0;
         var res = BlockModel.splitBlocks(md);
         root.documentLead = res.lead;
-        blocksModel.clear();
-        root._measuredHeights = ({});
-        root._imageDimensions = ({});
-        for (var i = 0; i < res.blocks.length; i++) {
-            blocksModel.append(res.blocks[i]);
+        root._loadingDocument = true;
+        try {
+            blocksModel.clear();
+            root._measuredHeights = ({});
+            root._imageDimensions = ({});
+            if (res.blocks && res.blocks.length > 0) {
+                blocksModel.append(res.blocks);
+            }
+            if (blocksModel.count === 0) {
+                blocksModel.append({
+                    bid: BlockModel.getNextBid(),
+                    type: "paragraph",
+                    raw: "",
+                    sep: "\n\n"
+                });
+            }
+            root.visibleChunk = Qt.point(0, Math.min(Math.max(0, blocksModel.count - 1), 30));
+        } finally {
+            root._loadingDocument = false;
         }
-        if (blocksModel.count === 0) {
-            blocksModel.append({
-                bid: BlockModel.getNextBid(),
-                type: "paragraph",
-                raw: "",
-                sep: "\n\n"
-            });
-        }
-        root.visibleChunk = Qt.point(0, Math.min(Math.max(0, blocksModel.count - 1), 30));
         if (blocksModel.count > 35) {
             chunkWindowTimer.restart();
         }
@@ -2480,19 +2506,24 @@ Flickable {
         _saveSnapshot();
         var res = BlockModel.splitBlocks(newMd);
         root.documentLead = res.lead;
-        blocksModel.clear();
-        root._measuredHeights = ({});
-        root._imageDimensions = ({});
-        for (var i = 0; i < res.blocks.length; i++) {
-            blocksModel.append(res.blocks[i]);
-        }
-        if (blocksModel.count === 0) {
-            blocksModel.append({
-                bid: BlockModel.getNextBid(),
-                type: "paragraph",
-                raw: "",
-                sep: "\n\n"
-            });
+        root._loadingDocument = true;
+        try {
+            blocksModel.clear();
+            root._measuredHeights = ({});
+            root._imageDimensions = ({});
+            if (res.blocks && res.blocks.length > 0) {
+                blocksModel.append(res.blocks);
+            }
+            if (blocksModel.count === 0) {
+                blocksModel.append({
+                    bid: BlockModel.getNextBid(),
+                    type: "paragraph",
+                    raw: "",
+                    sep: "\n\n"
+                });
+            }
+        } finally {
+            root._loadingDocument = false;
         }
         root.activeBlockBid = -1;
         root._activeBlockDirty = false;
@@ -5212,9 +5243,7 @@ Flickable {
                     blocksModel.remove(blocksModel.count - 1);
                 }
             } else if (newBlocks.length > blocksModel.count) {
-                for (var j = blocksModel.count; j < newBlocks.length; j++) {
-                    blocksModel.append(newBlocks[j]);
-                }
+                blocksModel.append(newBlocks.slice(blocksModel.count));
             }
 
             root._syncLoadedDelegates();
@@ -5385,7 +5414,7 @@ Flickable {
                     _lastReportedHeight = height;
                 }
                 onHeightChanged: {
-                    if (_lastReportedHeight > 0 && height > 0) {
+                    if (!root._loadingDocument && root.contentY > 0 && _lastReportedHeight > 0 && height > 0) {
                         var delta = height - _lastReportedHeight;
                         if (delta !== 0) {
                             var blockTopInFlickable = blocksColumn.y + y;
@@ -5455,11 +5484,41 @@ Flickable {
                     when: blockLoader.status === Loader.Ready
                     restoreMode: Binding.RestoreNone
                 }
+            }
+        }
+    }
+
+    // Overlay único compartido para moveLinePill / moveLineProximityZone (1 instancia en lugar de N)
+    Loader {
+        id: moveLineOverlayLoader
+        x: blocksColumn.x
+        y: blocksColumn.y
+        width: blocksColumn.width
+        height: blocksColumn.height
+        z: 80
+        active: !root.readOnly && root.activeBlockBid !== -1
+        sourceComponent: moveLineOverlayComp
+    }
+
+    Component {
+        id: moveLineOverlayComp
+        Item {
+            id: overlayHost
+            readonly property int activeIdx: root._findBlockIndex(root.activeBlockBid)
+            readonly property var activeLoader: (activeIdx >= 0 && activeIdx < blocksRepeater.count) ? blocksRepeater.itemAt(activeIdx) : null
+            readonly property bool activeHidden: activeLoader ? Boolean(activeLoader.isFoldedHidden) : true
+            visible: activeLoader !== null && !activeHidden
+
+            Item {
+                id: activeFrame
+                width: overlayHost.width
+                y: overlayHost.activeLoader ? overlayHost.activeLoader.y : 0
+                height: overlayHost.activeLoader ? overlayHost.activeLoader.height : 0
 
                 // Zona de proximidad derecha para mostrar moveLinePill solo cuando el cursor del mouse se acerca
                 Item {
                     id: moveLineProximityZone
-                    visible: !root.readOnly && blockLoader.blockIsEditing && !blockLoader.isFoldedHidden && (moveLinePill.canMoveUp || moveLinePill.canMoveDown)
+                    visible: !root.readOnly && overlayHost.visible && (moveLinePill.canMoveUp || moveLinePill.canMoveDown)
                     anchors.right: parent.right
                     y: Math.max(0, Math.min(Math.max(0, parent.height - height), moveLinePill.y - 24))
                     width: Math.max(88, moveLinePill.btnSize * 4.5)
@@ -5470,6 +5529,19 @@ Flickable {
                         id: moveLineProximityHover
                         acceptedDevices: PointerDevice.Mouse
                         enabled: moveLineProximityZone.visible
+                        property bool _wasHovered: false
+                        onHoveredChanged: {
+                            if (_wasHovered && !hovered) {
+                                moveLineGraceTimer.restart();
+                            }
+                            _wasHovered = hovered;
+                        }
+                    }
+
+                    Timer {
+                        id: moveLineGraceTimer
+                        interval: 180
+                        repeat: false
                     }
                 }
 
@@ -5477,21 +5549,22 @@ Flickable {
                 // Se ocultan suavemente cuando el cursor está lejos para no tapar la lectura del texto.
                 Item {
                     id: moveLinePill
-                    readonly property bool itemCanMoveUp: (blockLoader.item && blockLoader.item.canMoveLineUp === true)
-                    readonly property bool itemCanMoveDown: (blockLoader.item && blockLoader.item.canMoveLineDown === true)
-                    readonly property bool canMoveUp: index > 0 || itemCanMoveUp
-                    readonly property bool canMoveDown: (index < blocksModel.count - 1) || itemCanMoveDown
-                    readonly property real activeLineOffsetY: (blockLoader.item && typeof blockLoader.item.activeLineY === "number")
-                        ? blockLoader.item.activeLineY : 0
+                    readonly property var activeItem: (overlayHost.activeLoader && overlayHost.activeLoader.item) ? overlayHost.activeLoader.item : null
+                    readonly property bool itemCanMoveUp: (activeItem && activeItem.canMoveLineUp === true)
+                    readonly property bool itemCanMoveDown: (activeItem && activeItem.canMoveLineDown === true)
+                    readonly property bool canMoveUp: overlayHost.activeIdx > 0 || itemCanMoveUp
+                    readonly property bool canMoveDown: (overlayHost.activeIdx >= 0 && overlayHost.activeIdx < blocksModel.count - 1) || itemCanMoveDown
+                    readonly property real activeLineOffsetY: (activeItem && typeof activeItem.activeLineY === "number")
+                        ? activeItem.activeLineY : 0
                     readonly property real zScale: (typeof EditorMetrics !== "undefined" && EditorMetrics.zoom) ? EditorMetrics.zoom : 1.0
                     readonly property int btnSize: Math.max(14, Math.min(36, Math.round(18 * zScale)))
                     readonly property int iconSize: Math.max(10, Math.min(26, Math.round(13 * zScale)))
                     readonly property int btnRadius: Math.max(4, Math.round(5 * zScale))
                     readonly property int btnSpacing: Math.max(2, Math.round(2 * zScale))
-                    readonly property bool isNearCursor: moveLineProximityHover.hovered || upBlkMa.containsMouse || downBlkMa.containsMouse
+                    readonly property bool isNearCursor: moveLineProximityHover.hovered || upBlkMa.containsMouse || downBlkMa.containsMouse || moveLineGraceTimer.running
 
                     opacity: isNearCursor ? 1.0 : 0.0
-                    visible: !root.readOnly && blockLoader.blockIsEditing && !blockLoader.isFoldedHidden && (canMoveUp || canMoveDown) && opacity > 0.01
+                    visible: !root.readOnly && overlayHost.visible && (canMoveUp || canMoveDown) && opacity > 0.01
                     anchors.right: parent.right
                     anchors.rightMargin: 4
                     y: Math.max(0, Math.min(Math.max(0, parent.height - height), activeLineOffsetY))
@@ -5519,19 +5592,19 @@ Flickable {
                             Item {
                                 id: upBlurClip
                                 anchors.fill: parent
-                                visible: !GamemodeService.gamemodeActive && blockLoader.item !== null && blockLoader.item.width > 0 && blockLoader.item.height > 0
+                                visible: !GamemodeService.gamemodeActive && moveLinePill.activeItem !== null && moveLinePill.activeItem.width > 0 && moveLinePill.activeItem.height > 0
                                 readonly property real bx: moveLinePill.x + upMoveBtn.x
                                 readonly property real by: moveLinePill.y + upMoveBtn.y
                                 readonly property real sx: Math.max(0, Math.round(bx - 18))
                                 readonly property real sy: Math.max(0, Math.round(by - 18))
-                                readonly property real sw: Math.max(1, Math.round(Math.min(blockLoader.item ? blockLoader.item.width : 1, bx + upMoveBtn.width + 18) - sx))
-                                readonly property real sh: Math.max(1, Math.round(Math.min(blockLoader.item ? blockLoader.item.height : 1, by + upMoveBtn.height + 18) - sy))
+                                readonly property real sw: Math.max(1, Math.round(Math.min(moveLinePill.activeItem ? moveLinePill.activeItem.width : 1, bx + upMoveBtn.width + 18) - sx))
+                                readonly property real sh: Math.max(1, Math.round(Math.min(moveLinePill.activeItem ? moveLinePill.activeItem.height : 1, by + upMoveBtn.height + 18) - sy))
                                 ShaderEffectSource {
                                     x: upBlurClip.sx - upBlurClip.bx
                                     y: upBlurClip.sy - upBlurClip.by
                                     width: upBlurClip.sw
                                     height: upBlurClip.sh
-                                    sourceItem: blockLoader.item
+                                    sourceItem: moveLinePill.activeItem
                                     sourceRect: Qt.rect(upBlurClip.sx, upBlurClip.sy, upBlurClip.sw, upBlurClip.sh)
                                     live: moveLinePill.visible && !GamemodeService.gamemodeActive
                                     hideSource: false
@@ -5578,7 +5651,7 @@ Flickable {
                                 enabled: moveLinePill.canMoveUp
                                 hoverEnabled: true
                                 cursorShape: moveLinePill.canMoveUp ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                onClicked: root.moveBlock(model.bid, -1)
+                                onClicked: root.moveBlock(root.activeBlockBid, -1)
                             }
                         }
 
@@ -5593,19 +5666,19 @@ Flickable {
                             Item {
                                 id: downBlurClip
                                 anchors.fill: parent
-                                visible: !GamemodeService.gamemodeActive && blockLoader.item !== null && blockLoader.item.width > 0 && blockLoader.item.height > 0
+                                visible: !GamemodeService.gamemodeActive && moveLinePill.activeItem !== null && moveLinePill.activeItem.width > 0 && moveLinePill.activeItem.height > 0
                                 readonly property real bx: moveLinePill.x + downMoveBtn.x
                                 readonly property real by: moveLinePill.y + downMoveBtn.y
                                 readonly property real sx: Math.max(0, Math.round(bx - 18))
                                 readonly property real sy: Math.max(0, Math.round(by - 18))
-                                readonly property real sw: Math.max(1, Math.round(Math.min(blockLoader.item ? blockLoader.item.width : 1, bx + downMoveBtn.width + 18) - sx))
-                                readonly property real sh: Math.max(1, Math.round(Math.min(blockLoader.item ? blockLoader.item.height : 1, by + downMoveBtn.height + 18) - sy))
+                                readonly property real sw: Math.max(1, Math.round(Math.min(moveLinePill.activeItem ? moveLinePill.activeItem.width : 1, bx + downMoveBtn.width + 18) - sx))
+                                readonly property real sh: Math.max(1, Math.round(Math.min(moveLinePill.activeItem ? moveLinePill.activeItem.height : 1, by + downMoveBtn.height + 18) - sy))
                                 ShaderEffectSource {
                                     x: downBlurClip.sx - downBlurClip.bx
                                     y: downBlurClip.sy - downBlurClip.by
                                     width: downBlurClip.sw
                                     height: downBlurClip.sh
-                                    sourceItem: blockLoader.item
+                                    sourceItem: moveLinePill.activeItem
                                     sourceRect: Qt.rect(downBlurClip.sx, downBlurClip.sy, downBlurClip.sw, downBlurClip.sh)
                                     live: moveLinePill.visible && !GamemodeService.gamemodeActive
                                     hideSource: false
@@ -5651,7 +5724,7 @@ Flickable {
                                 enabled: moveLinePill.canMoveDown
                                 hoverEnabled: true
                                 cursorShape: moveLinePill.canMoveDown ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                onClicked: root.moveBlock(model.bid, 1)
+                                onClicked: root.moveBlock(root.activeBlockBid, 1)
                             }
                         }
                     }

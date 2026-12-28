@@ -2868,6 +2868,8 @@ Item {
                                 available: listImgHover.enabled
                                 showZoomButton: true
                                 hoveredOutside: listImgHover.hovered
+                                triggerItem: imgWrap
+                                boundsItem: itemRow.rootBlock ? itemRow.rootBlock.editor : root.editor
                                 localPath: (imgWrap.fileUrl.startsWith("http://") || imgWrap.fileUrl.startsWith("https://")) ? "" : imgWrap.fileUrl
                                 targetImageItem: imgItem
                                 onZoomRequested: {

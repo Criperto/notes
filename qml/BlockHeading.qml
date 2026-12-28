@@ -3,6 +3,7 @@ import Notas
 import "."
 import "Inline.js" as Inline
 import "SpellLogic.js" as SpellLogic
+import "HoverIntent.js" as HoverIntent
 
 Item {
     id: root
@@ -706,13 +707,64 @@ Item {
 
     HoverHandler {
         id: headingHover
+        property real lastX: 0
+        property real lastY: 0
+        onPointChanged: {
+            if (hovered && point && point.position) {
+                lastX = point.position.x;
+                lastY = point.position.y;
+            }
+        }
+        onHoveredChanged: {
+            if (!hovered) {
+                foldGraceTimer.restart();
+            }
+        }
+    }
+
+    Timer {
+        id: foldGraceTimer
+        interval: 220
+        repeat: false
+    }
+
+    readonly property real foldLeftGutter: root.editor ? Math.max(0, (root.editor.width - root.width) / 2) : 32
+    readonly property real foldNeededLeft: headingBadge.visible ? 56 : 30
+    readonly property bool foldInside: foldLeftGutter < foldNeededLeft
+
+    // Puente invisible (corredor + zona segura) para evitar que "v" desaparezca al cruzar la brecha
+    Item {
+        id: foldBridge
+        visible: !root.isEditing && !root.foldInside && foldToggleBtn.visible
+        x: foldToggleBtn.x - 6
+        y: foldToggleBtn.y - 8
+        width: Math.max(12, Math.abs(foldToggleBtn.x) + 12)
+        height: foldToggleBtn.height + 16
+        z: 9
+
+        HoverHandler {
+            id: foldBridgeHover
+            enabled: foldBridge.visible
+            onPointChanged: {
+                if (hovered && point && point.position && root.editor) {
+                    var pt = foldBridge.mapToItem(root, point.position.x, point.position.y);
+                    var targetRect = { x: foldToggleBtn.x, y: foldToggleBtn.y, width: foldToggleBtn.width, height: foldToggleBtn.height };
+                    if (HoverIntent.isMovingTowardTarget(pt.x, pt.y, headingHover.lastX, headingHover.lastY, targetRect, "left", 10)) {
+                        foldGraceTimer.restart();
+                    }
+                }
+            }
+            onHoveredChanged: {
+                if (!hovered) foldGraceTimer.restart();
+            }
+        }
     }
 
     Rectangle {
         id: foldToggleBtn
-        visible: (!root.isEditing) && (root.isSectionCollapsed || headingHover.hovered)
-        anchors.right: parent.left
-        anchors.rightMargin: headingBadge.visible ? 34 : 8
+        visible: (!root.isEditing) && (root.isSectionCollapsed || headingHover.hovered || foldMa.containsMouse || foldBridgeHover.hovered || foldGraceTimer.running)
+        anchors.right: root.foldInside ? parent.right : parent.left
+        anchors.rightMargin: root.foldInside ? 2 : (headingBadge.visible ? 34 : 8)
         anchors.verticalCenter: parent.top
         anchors.verticalCenterOffset: root.headingFontSize * 0.7
         width: 18
@@ -721,12 +773,12 @@ Item {
         z: 10
         color: foldMa.containsMouse
             ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.22)
-            : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, root.isSectionCollapsed ? 0.12 : 0.06)
+            : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, root.isSectionCollapsed ? 0.12 : (root.foldInside ? 0.10 : 0.06))
 
         Image {
             anchors.centerIn: parent
             width: 11; height: 11
-            source: Theme.tintedIcon("chevron-down.svg", root.isSectionCollapsed ? Theme.accent : Theme.muted)
+            source: Theme.tintedIcon("chevron-down.svg", (root.isSectionCollapsed || foldMa.containsMouse) ? Theme.accent : Theme.muted)
             sourceSize: Qt.size(11, 11)
             rotation: root.isSectionCollapsed ? -90 : 0
             Behavior on rotation {
@@ -740,6 +792,7 @@ Item {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
+            onExited: foldGraceTimer.restart()
             onClicked: (mouse) => {
                 mouse.accepted = true;
                 if (root.editor && root.blockData && typeof root.editor.toggleHeadingFold === "function") {

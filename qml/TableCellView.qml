@@ -452,6 +452,8 @@ Item {
                         available: segDelegate.isImageSeg && imgWrapper.loadable && imgItem.status === Image.Ready && !imgWrapper.isBadge
                         showZoomButton: true
                         hoveredOutside: cellImgHover.hovered
+                        triggerItem: imgWrapper
+                        boundsItem: root.editor
                         localPath: imgWrapper.localPath
                         targetImageItem: imgItem
                         onZoomRequested: {

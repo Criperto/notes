@@ -429,8 +429,24 @@ Window {
 
     onTargetMenuHeightChanged: {
         if (menuWindow.visible && !menuWindow.isClosing && menuWindow.target) {
-            menuWindow._repositionFromAnchor();
+            menuWindow._updateWindowPosFromAnchor();
         }
+    }
+
+    function _updateWindowPosFromAnchor() {
+        var menuW = menuWindow.targetMenuWidth;
+        var menuH = menuWindow.targetMenuHeight;
+        var cx = menuWindow._anchorX;
+        var cy = menuWindow._anchorY;
+        var gap = menuWindow.cornerGap;
+
+        var posX = menuWindow._flipX ? (cx - gap - menuW) : (cx + gap);
+        var posY = menuWindow._flipY ? (cy - gap - menuH) : (cy + gap);
+
+        var nextX = Math.round(posX - menuWindow.shadowPadding);
+        var nextY = Math.round(posY - menuWindow.shadowPadding);
+        if (menuWindow.x !== nextX) menuWindow.x = nextX;
+        if (menuWindow.y !== nextY) menuWindow.y = nextY;
     }
 
     function _repositionFromAnchor() {
@@ -451,17 +467,14 @@ Window {
         var flipY = (availDown < naturalH) && (availUp >= naturalH || availUp > availDown);
 
         var chosenVertSpace = flipY ? availUp : availDown;
-        menuWindow._dynamicMaxMenuHeight = Math.max(120, Math.min(menuWindow.maxMenuHeight, chosenVertSpace - 4));
-        var menuH = menuWindow.targetMenuHeight;
+        var nextDynMaxH = Math.max(120, Math.min(menuWindow.maxMenuHeight, chosenVertSpace - 4));
 
-        menuWindow._flipX = flipX;
-        menuWindow._flipY = flipY;
-
-        var posX = flipX ? (cx - gap - menuW) : (cx + gap);
-        var posY = flipY ? (cy - gap - menuH) : (cy + gap);
-
-        menuWindow.x = Math.round(posX - menuWindow.shadowPadding);
-        menuWindow.y = Math.round(posY - menuWindow.shadowPadding);
+        if (menuWindow._flipX !== flipX) menuWindow._flipX = flipX;
+        if (menuWindow._flipY !== flipY) menuWindow._flipY = flipY;
+        if (menuWindow._dynamicMaxMenuHeight !== nextDynMaxH) {
+            menuWindow._dynamicMaxMenuHeight = nextDynMaxH;
+        }
+        menuWindow._updateWindowPosFromAnchor();
     }
 
     function _applyCoordinates(targetInput, cx, cy) {

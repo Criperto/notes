@@ -423,6 +423,8 @@ Item {
                     available: imgCard.loadable && imgItem.status === Image.Ready && !imgCard.isBadge
                     showZoomButton: true
                     hoveredOutside: cardHover.hovered
+                    triggerItem: imgCard
+                    boundsItem: root.editor
                     localPath: modelData ? root._localImagePath(modelData.src) : ""
                     targetImageItem: imgItem
                     onZoomRequested: {

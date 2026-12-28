@@ -25,6 +25,13 @@
 #include <QQuickImageProvider>
 #include <QQmlEngine>
 #include <QQmlApplicationEngine>
+#include <QQmlNetworkAccessManagerFactory>
+#include <QNetworkAccessManager>
+#include <QNetworkRequest>
+#include <QNetworkReply>
+#include <QNetworkDiskCache>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QtQml/qqml.h>
 #include <QUuid>
 #include <QSet>
@@ -2076,7 +2083,7 @@ void Sys::printStartupDiagnostics() const {
 
     fprintf(stdout, "\n");
     fprintf(stdout, "╭─────────────────────────────────────────────────────────────────────────────╮\n");
-    QString appVer = qEnvironmentVariable("NOTAS_APP_VERSION", "0.4.6");
+    QString appVer = qEnvironmentVariable("NOTAS_APP_VERSION", "0.4.7");
     QString titleLine = QStringLiteral("│ 📝 io.github.criperto.notes v") + appVer + QStringLiteral(" (criperto-notes)");
     titleLine = titleLine.leftJustified(77, ' ') + QStringLiteral("│\n");
     fprintf(stdout, "%s", titleLine.toUtf8().constData());
@@ -2306,10 +2313,81 @@ private:
 };
 } // namespace
 
+static QMutex s_h2Mutex;
+static QSet<QString> s_http1FallbackHosts;
+
+class NotesNetworkAccessManager : public QNetworkAccessManager {
+public:
+    explicit NotesNetworkAccessManager(QObject *parent = nullptr)
+        : QNetworkAccessManager(parent) {}
+
+protected:
+    QNetworkReply *createRequest(Operation op,
+                                 const QNetworkRequest &originalReq,
+                                 QIODevice *outgoingData = nullptr) override {
+        QNetworkRequest req(originalReq);
+        const QString scheme = req.url().scheme().toLower();
+        const bool isHttp = (scheme == QLatin1String("http") || scheme == QLatin1String("https"));
+
+        if (isHttp && op == QNetworkAccessManager::GetOperation) {
+            req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
+            req.setTransferTimeout(15000);
+            if (!req.hasRawHeader("User-Agent")) {
+                req.setRawHeader("User-Agent", QByteArrayLiteral("criperto-notes/0.4.7"));
+            }
+
+            const QString host = req.url().host().toLower();
+            bool forceHttp1 = false;
+            if (!host.isEmpty()) {
+                QMutexLocker lock(&s_h2Mutex);
+                forceHttp1 = s_http1FallbackHosts.contains(host);
+            }
+            if (forceHttp1) {
+                req.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+            }
+
+            QNetworkReply *reply = QNetworkAccessManager::createRequest(op, req, outgoingData);
+            if (reply && !host.isEmpty() && !forceHttp1) {
+                QObject::connect(reply, &QNetworkReply::finished, reply, [reply, host]() {
+                    if (reply->attribute(QNetworkRequest::Http2WasUsedAttribute).toBool()) {
+                        const auto err = reply->error();
+                        if (err == QNetworkReply::ProtocolFailure
+                            || err == QNetworkReply::RemoteHostClosedError
+                            || err == QNetworkReply::TimeoutError) {
+                            QMutexLocker lock(&s_h2Mutex);
+                            s_http1FallbackHosts.insert(host);
+                        }
+                    }
+                });
+            }
+            return reply;
+        }
+
+        return QNetworkAccessManager::createRequest(op, req, outgoingData);
+    }
+};
+
+class NotesNetworkAccessManagerFactory : public QQmlNetworkAccessManagerFactory {
+public:
+    QNetworkAccessManager *create(QObject *parent) override {
+        auto *manager = new NotesNetworkAccessManager(parent);
+        const QString cacheDir = xdgCacheBaseDir() + QStringLiteral("/criperto-notes/net-cache");
+        QDir().mkpath(cacheDir);
+        auto *diskCache = new QNetworkDiskCache(manager);
+        diskCache->setCacheDirectory(cacheDir);
+        diskCache->setMaximumCacheSize(128LL * 1024LL * 1024LL);
+        manager->setCache(diskCache);
+        return manager;
+    }
+};
+
+static NotesNetworkAccessManagerFactory s_networkFactory;
+
 extern "C" void notas_configure_engine(void *engine_ptr) {
     auto *engine = static_cast<QQmlApplicationEngine *>(engine_ptr);
     if (!engine) return;
     s_qmlEngine = engine;
+    engine->setNetworkAccessManagerFactory(&s_networkFactory);
     engine->addImageProvider(QStringLiteral("tinted"), new TintedIconProvider());
 }
 
