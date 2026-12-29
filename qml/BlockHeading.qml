@@ -728,14 +728,16 @@ Item {
         repeat: false
     }
 
+    readonly property bool foldShown: (!root.isEditing) && (root.isSectionCollapsed || headingHover.hovered || foldMa.containsMouse || foldBridgeHover.hovered || foldGraceTimer.running)
     readonly property real foldLeftGutter: root.editor ? Math.max(0, (root.editor.width - root.width) / 2) : 32
+    readonly property bool badgeInside: foldLeftGutter < 34
     readonly property real foldNeededLeft: headingBadge.visible ? 56 : 30
     readonly property bool foldInside: foldLeftGutter < foldNeededLeft
 
     // Puente invisible (corredor + zona segura) para evitar que "v" desaparezca al cruzar la brecha
     Item {
         id: foldBridge
-        visible: !root.isEditing && !root.foldInside && foldToggleBtn.visible
+        visible: !root.isEditing && !root.foldInside && root.foldShown
         x: foldToggleBtn.x - 6
         y: foldToggleBtn.y - 8
         width: Math.max(12, Math.abs(foldToggleBtn.x) + 12)
@@ -762,7 +764,8 @@ Item {
 
     Rectangle {
         id: foldToggleBtn
-        visible: (!root.isEditing) && (root.isSectionCollapsed || headingHover.hovered || foldMa.containsMouse || foldBridgeHover.hovered || foldGraceTimer.running)
+        opacity: root.foldShown ? 1.0 : 0.0
+        visible: (!root.isEditing) && opacity > 0.01
         anchors.right: root.foldInside ? parent.right : parent.left
         anchors.rightMargin: root.foldInside ? 2 : (headingBadge.visible ? 34 : 8)
         anchors.verticalCenter: parent.top
@@ -775,21 +778,59 @@ Item {
             ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.22)
             : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, root.isSectionCollapsed ? 0.12 : (root.foldInside ? 0.10 : 0.06))
 
-        Image {
+        Behavior on opacity {
+            enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
+            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+        }
+
+        Behavior on color {
+            enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
+            ColorAnimation { duration: 160; easing.type: Easing.OutCubic }
+        }
+
+        Item {
+            id: chevronWrap
             anchors.centerIn: parent
             width: 11; height: 11
-            source: Theme.tintedIcon("chevron-down.svg", (root.isSectionCollapsed || foldMa.containsMouse) ? Theme.accent : Theme.muted)
-            sourceSize: Qt.size(11, 11)
+            transformOrigin: Item.Center
             rotation: root.isSectionCollapsed ? -90 : 0
+
             Behavior on rotation {
                 enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
-                NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+            }
+
+            Image {
+                id: chevronMuted
+                anchors.fill: parent
+                source: Theme.tintedIcon("chevron-down.svg", Theme.muted)
+                sourceSize: Qt.size(11, 11)
+                opacity: (root.isSectionCollapsed || foldMa.containsMouse) ? 0.0 : 1.0
+
+                Behavior on opacity {
+                    enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
+                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                }
+            }
+
+            Image {
+                id: chevronAccent
+                anchors.fill: parent
+                source: Theme.tintedIcon("chevron-down.svg", Theme.accent)
+                sourceSize: Qt.size(11, 11)
+                opacity: (root.isSectionCollapsed || foldMa.containsMouse) ? 1.0 : 0.0
+
+                Behavior on opacity {
+                    enabled: Theme.animationsEnabled && !GamemodeService.gamemodeActive
+                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                }
             }
         }
 
         MouseArea {
             id: foldMa
             anchors.fill: parent
+            enabled: root.foldShown
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onExited: foldGraceTimer.restart()
@@ -805,8 +846,8 @@ Item {
     Rectangle {
         id: headingBadge
         visible: (!root.editor || !root.editor.readOnly) && (root.isEditing || root.isSelected || (root.editor && root.blockData && root.editor.activeBlockBid === root.blockData.bid))
-        anchors.right: parent.left
-        anchors.rightMargin: 8
+        anchors.right: root.badgeInside ? parent.right : parent.left
+        anchors.rightMargin: root.badgeInside ? (root.foldShown ? 24 : 2) : 8
         anchors.verticalCenter: parent.top
         anchors.verticalCenterOffset: root.headingFontSize * 0.7
         width: 22

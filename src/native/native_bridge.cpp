@@ -2083,7 +2083,7 @@ void Sys::printStartupDiagnostics() const {
 
     fprintf(stdout, "\n");
     fprintf(stdout, "╭─────────────────────────────────────────────────────────────────────────────╮\n");
-    QString appVer = qEnvironmentVariable("NOTAS_APP_VERSION", "0.4.7");
+    QString appVer = qEnvironmentVariable("NOTAS_APP_VERSION", "0.4.8");
     QString titleLine = QStringLiteral("│ 📝 io.github.criperto.notes v") + appVer + QStringLiteral(" (criperto-notes)");
     titleLine = titleLine.leftJustified(77, ' ') + QStringLiteral("│\n");
     fprintf(stdout, "%s", titleLine.toUtf8().constData());
@@ -2333,7 +2333,7 @@ protected:
             req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
             req.setTransferTimeout(15000);
             if (!req.hasRawHeader("User-Agent")) {
-                req.setRawHeader("User-Agent", QByteArrayLiteral("criperto-notes/0.4.7"));
+                req.setRawHeader("User-Agent", QByteArrayLiteral("criperto-notes/0.4.8"));
             }
 
             const QString host = req.url().host().toLower();

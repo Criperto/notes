@@ -352,7 +352,7 @@ Item {
                         asynchronous: true
                         cache: false
                         fillMode: Image.PreserveAspectFit
-                        sourceSize.width: imgCard._decodeCapW
+                        sourceSize: imgCard._decodeCapW > 0 ? Qt.size(imgCard._decodeCapW, 0) : undefined
                         playing: Theme.animationsEnabled && !GamemodeService.gamemodeActive && root.visible && root.inViewportChunk && Qt.application.active
                         paused: GamemodeService.gamemodeActive || !playing
                         source: imgCard.loadable ? root.resolveSource(modelData.src) : ""
